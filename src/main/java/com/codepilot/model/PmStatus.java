@@ -5,5 +5,6 @@ package com.codepilot.model;
  */
 public enum PmStatus {
     READY,
-    NEEDS_CLARIFICATION
+    NEEDS_CLARIFICATION,
+    REJECTED
 }

@@ -16,12 +16,14 @@ import com.codepilot.model.PipelineStatus;
 import com.codepilot.model.PmResponse;
 import com.codepilot.model.PmStatus;
 import com.codepilot.model.PrResult;
+import com.codepilot.model.RequirementGateResult;
 import com.codepilot.model.TesterResponse;
 import com.codepilot.model.TesterResponse.FailureReport;
 import com.codepilot.model.TesterStatus;
 import com.codepilot.service.DeveloperAgentService;
 import com.codepilot.service.PmAgentService;
 import com.codepilot.service.PrManagementService;
+import com.codepilot.service.RequirementGateService;
 import com.codepilot.service.TechArchitectService;
 import com.codepilot.service.TesterAgentService;
 import com.codepilot.service.WorkspaceService;
@@ -42,6 +44,7 @@ import org.bsc.langgraph4j.RunnableConfig;
 import org.bsc.langgraph4j.StateGraph;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
@@ -59,6 +62,7 @@ public class CodePilotPipelineService {
     private static final Logger LOG = LoggerFactory.getLogger(CodePilotPipelineService.class);
 
     static final String NODE_VALIDATE_WORKSPACE = "validate_workspace";
+    static final String NODE_VALIDATE_REQUIREMENT = "validate_requirement";
     static final String NODE_PM_AGENT = "pm_agent";
     static final String NODE_ARCHITECT_AGENT = "architect_agent";
     static final String NODE_DEVELOPER_AGENT = "developer_agent";
@@ -68,6 +72,7 @@ public class CodePilotPipelineService {
     private static final int MAX_ARCHITECT_TO_PM_REVISIONS = 2;
 
     private final WorkspaceService workspaceService;
+    private final RequirementGateService requirementGateService;
     private final PmAgentService pmAgentService;
     private final TechArchitectService techArchitectService;
     private final DeveloperAgentService developerAgentService;
@@ -78,6 +83,27 @@ public class CodePilotPipelineService {
     private final Map<String, Consumer<PipelineEvent>> activeListeners = new ConcurrentHashMap<>();
     private final Map<String, PendingSession> pendingSessions = new ConcurrentHashMap<>();
 
+    @Autowired
+    public CodePilotPipelineService(
+            WorkspaceService workspaceService,
+            RequirementGateService requirementGateService,
+            PmAgentService pmAgentService,
+            TechArchitectService techArchitectService,
+            DeveloperAgentService developerAgentService,
+            TesterAgentService testerAgentService,
+            PrManagementService prManagementService,
+            ObjectMapper objectMapper) {
+        this.workspaceService = workspaceService;
+        this.requirementGateService = requirementGateService;
+        this.pmAgentService = pmAgentService;
+        this.techArchitectService = techArchitectService;
+        this.developerAgentService = developerAgentService;
+        this.testerAgentService = testerAgentService;
+        this.prManagementService = prManagementService;
+        this.objectMapper = objectMapper;
+        this.compiledGraph = buildGraph();
+    }
+
     public CodePilotPipelineService(
             WorkspaceService workspaceService,
             PmAgentService pmAgentService,
@@ -86,14 +112,8 @@ public class CodePilotPipelineService {
             TesterAgentService testerAgentService,
             PrManagementService prManagementService,
             ObjectMapper objectMapper) {
-        this.workspaceService = workspaceService;
-        this.pmAgentService = pmAgentService;
-        this.techArchitectService = techArchitectService;
-        this.developerAgentService = developerAgentService;
-        this.testerAgentService = testerAgentService;
-        this.prManagementService = prManagementService;
-        this.objectMapper = objectMapper;
-        this.compiledGraph = buildGraph();
+        this(workspaceService, null, pmAgentService, techArchitectService, developerAgentService,
+                testerAgentService, prManagementService, objectMapper);
     }
 
     /**
@@ -257,6 +277,7 @@ public class CodePilotPipelineService {
             StateGraph<CodePilotState> graph = new StateGraph<>(CodePilotState.SCHEMA, CodePilotState::new);
 
             graph.addNode(NODE_VALIDATE_WORKSPACE, node_async(this::validateWorkspaceNode));
+            graph.addNode(NODE_VALIDATE_REQUIREMENT, node_async(this::validateRequirementNode));
             graph.addNode(NODE_PM_AGENT, node_async(this::pmAgentNode));
             graph.addNode(NODE_ARCHITECT_AGENT, node_async(this::architectAgentNode));
             graph.addNode(NODE_DEVELOPER_AGENT, node_async(this::developerAgentNode));
@@ -271,7 +292,14 @@ public class CodePilotPipelineService {
                             "pm", NODE_PM_AGENT,
                             "architect", NODE_ARCHITECT_AGENT));
 
-            graph.addEdge(NODE_VALIDATE_WORKSPACE, NODE_PM_AGENT);
+            graph.addEdge(NODE_VALIDATE_WORKSPACE, NODE_VALIDATE_REQUIREMENT);
+
+            graph.addConditionalEdges(
+                    NODE_VALIDATE_REQUIREMENT,
+                    edge_async(this::routeAfterRequirementGate),
+                    Map.of(
+                            "allow", NODE_PM_AGENT,
+                            "reject", END));
 
             graph.addConditionalEdges(
                     NODE_PM_AGENT,
@@ -337,6 +365,61 @@ public class CodePilotPipelineService {
         return Map.of(CodePilotState.EXECUTION_TRACE, List.of(NODE_VALIDATE_WORKSPACE));
     }
 
+    private Map<String, Object> validateRequirementNode(CodePilotState state) {
+        Consumer<PipelineEvent> listener = activeListeners.get(state.runId());
+        long start = System.currentTimeMillis();
+        emit(listener, PipelineEvent.of("node_started", NODE_VALIDATE_REQUIREMENT,
+                "Validating that this is an actionable software requirement..."));
+        LOG.info("[LangGraph] node={} workspaceId={}", NODE_VALIDATE_REQUIREMENT, state.workspaceId());
+
+        if (requirementGateService == null) {
+            long durationMs = System.currentTimeMillis() - start;
+            emit(listener, PipelineEvent.of("node_completed", NODE_VALIDATE_REQUIREMENT,
+                    "Requirement accepted.",
+                    Map.of("durationMs", durationMs, "status", "READY")));
+            return Map.of(
+                    CodePilotState.GATE_ALLOWED, true,
+                    CodePilotState.EXECUTION_TRACE, List.of(NODE_VALIDATE_REQUIREMENT));
+        }
+
+        RequirementGateResult gate = requirementGateService.evaluate(state.workspaceId(), state.requirement());
+        long durationMs = System.currentTimeMillis() - start;
+
+        if (!gate.isAllowed()) {
+            String stopMessage = gate.reason()
+                    + (gate.suggestion() != null && !gate.suggestion().isBlank()
+                            ? "\nSuggestion: " + gate.suggestion() : "");
+            emit(listener, PipelineEvent.of("node_completed", NODE_VALIDATE_REQUIREMENT,
+                    gate.reason(),
+                    Map.of(
+                            "durationMs", durationMs,
+                            "status", "REJECTED",
+                            "summary", stopMessage,
+                            "category", gate.category() != null ? gate.category().name() : ""
+                    )));
+            return Map.of(
+                    CodePilotState.GATE_ALLOWED, false,
+                    CodePilotState.PIPELINE_STATUS, PipelineStatus.REJECTED.name(),
+                    CodePilotState.STOP_REASON, stopMessage,
+                    CodePilotState.EXECUTION_TRACE, List.of(NODE_VALIDATE_REQUIREMENT));
+        }
+
+        emit(listener, PipelineEvent.of("node_completed", NODE_VALIDATE_REQUIREMENT,
+                gate.reason(),
+                Map.of(
+                        "durationMs", durationMs,
+                        "status", "READY",
+                        "summary", "Valid requirement (" + gate.category() + ")."
+                )));
+        return Map.of(
+                CodePilotState.GATE_ALLOWED, true,
+                CodePilotState.EXECUTION_TRACE, List.of(NODE_VALIDATE_REQUIREMENT));
+    }
+
+    private String routeAfterRequirementGate(CodePilotState state) {
+        return state.gateAllowed() ? "allow" : "reject";
+    }
+
     private Map<String, Object> pmAgentNode(CodePilotState state) {
         Consumer<PipelineEvent> listener = activeListeners.get(state.runId());
         long start = System.currentTimeMillis();
@@ -362,7 +445,12 @@ public class CodePilotPipelineService {
         updates.put(CodePilotState.PM_RESPONSE_JSON, objectMapper.writeValueAsString(response));
         updates.put(CodePilotState.PM_STATUS, response.status().name());
         updates.put(CodePilotState.EXECUTION_TRACE, List.of(NODE_PM_AGENT));
-        if (response.status() != PmStatus.READY) {
+        if (response.status() == PmStatus.REJECTED) {
+            updates.put(CodePilotState.PIPELINE_STATUS, PipelineStatus.REJECTED.name());
+            updates.put(CodePilotState.CLARIFICATION_SOURCE, "");
+            updates.put(CodePilotState.CLARIFICATION_QUESTIONS_JSON, "[]");
+            updates.put(CodePilotState.STOP_REASON, response.summary());
+        } else if (response.status() != PmStatus.READY) {
             updates.put(CodePilotState.PIPELINE_STATUS, PipelineStatus.NEEDS_CLARIFICATION.name());
             updates.put(CodePilotState.CLARIFICATION_SOURCE, "PM");
             updates.put(CodePilotState.CLARIFICATION_QUESTIONS_JSON, objectMapper.writeValueAsString(questions));
@@ -379,7 +467,7 @@ public class CodePilotPipelineService {
                         "status", response.status().name(),
                         "featureName", response.featureName(),
                         "summary", response.summary(),
-                        "clarificationSource", response.status() != PmStatus.READY ? "PM" : "",
+                        "clarificationSource", response.status() == PmStatus.NEEDS_CLARIFICATION ? "PM" : "",
                         "clarificationQuestions", questions
                 )));
         return updates;

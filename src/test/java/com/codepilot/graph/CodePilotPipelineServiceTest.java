@@ -26,6 +26,9 @@ import com.codepilot.model.PmResponse;
 import com.codepilot.model.PmResponse.FunctionalRequirement;
 import com.codepilot.model.PmStatus;
 import com.codepilot.model.PrResult;
+import com.codepilot.model.RequirementGateResult;
+import com.codepilot.model.RequirementGateResult.Category;
+import com.codepilot.model.RequirementGateResult.Verdict;
 import com.codepilot.model.RequirementPriority;
 import com.codepilot.model.TesterResponse;
 import com.codepilot.model.TesterResponse.FailureReport;
@@ -34,6 +37,7 @@ import com.codepilot.model.TesterStatus;
 import com.codepilot.service.DeveloperAgentService;
 import com.codepilot.service.PmAgentService;
 import com.codepilot.service.PrManagementService;
+import com.codepilot.service.RequirementGateService;
 import com.codepilot.service.TechArchitectService;
 import com.codepilot.service.TesterAgentService;
 import com.codepilot.service.WorkspaceService;
@@ -47,6 +51,7 @@ import tools.jackson.databind.ObjectMapper;
 class CodePilotPipelineServiceTest {
 
     private WorkspaceService workspaceService;
+    private RequirementGateService requirementGateService;
     private PmAgentService pmAgentService;
     private TechArchitectService techArchitectService;
     private DeveloperAgentService developerAgentService;
@@ -57,6 +62,7 @@ class CodePilotPipelineServiceTest {
     @BeforeEach
     void setUp() {
         workspaceService = mock(WorkspaceService.class);
+        requirementGateService = mock(RequirementGateService.class);
         pmAgentService = mock(PmAgentService.class);
         techArchitectService = mock(TechArchitectService.class);
         developerAgentService = mock(DeveloperAgentService.class);
@@ -64,12 +70,15 @@ class CodePilotPipelineServiceTest {
         prManagementService = mock(PrManagementService.class);
 
         when(workspaceService.resolveWorkspace("demo-repo")).thenReturn(Path.of("C:/workspace/demo-repo"));
+        when(requirementGateService.evaluate(any(), any()))
+                .thenReturn(RequirementGateResult.allow(Category.FEATURE, "Valid requirement."));
         when(prManagementService.createPullRequest(eq("demo-repo"), any(), any(), any(), any()))
                 .thenReturn(new PrResult(true, "CREATED", "codepilot/multiply-abc123", "main", "sha1",
                         7, "https://github.com/acme/demo/pull/7", "Add multiply", "Body", "PR #7 created."));
 
         pipelineService = new CodePilotPipelineService(
                 workspaceService,
+                requirementGateService,
                 pmAgentService,
                 techArchitectService,
                 developerAgentService,
@@ -97,7 +106,7 @@ class CodePilotPipelineServiceTest {
         assertThat(result.workspaceId()).isEqualTo("demo-repo");
         assertThat(result.prResult().created()).isTrue();
         assertThat(result.executionTrace()).containsExactly(
-                "validate_workspace", "pm_agent", "architect_agent", "developer_agent", "tester_agent", "create_pr");
+                "validate_workspace", "validate_requirement", "pm_agent", "architect_agent", "developer_agent", "tester_agent", "create_pr");
     }
 
     @Test
@@ -157,7 +166,7 @@ class CodePilotPipelineServiceTest {
         assertThat(paused.pipelineStatus()).isEqualTo(PipelineStatus.NEEDS_CLARIFICATION);
         assertThat(paused.clarificationSource()).isEqualTo("PM");
         assertThat(paused.clarificationQuestions()).containsExactly("Should the app support login?");
-        assertThat(paused.executionTrace()).containsExactly("validate_workspace", "pm_agent");
+        assertThat(paused.executionTrace()).containsExactly("validate_workspace", "validate_requirement", "pm_agent");
         verifyNoInteractions(techArchitectService, developerAgentService, testerAgentService, prManagementService);
 
         PipelineResponse resumed = pipelineService.resume(paused.runId(), "No login needed");
@@ -197,7 +206,7 @@ class CodePilotPipelineServiceTest {
 
         assertThat(result.pipelineStatus()).isEqualTo(PipelineStatus.COMPLETED);
         assertThat(result.executionTrace()).containsExactly(
-                "validate_workspace", "pm_agent", "architect_agent",
+                "validate_workspace", "validate_requirement", "pm_agent", "architect_agent",
                 "pm_agent", "architect_agent",
                 "developer_agent", "tester_agent", "create_pr");
     }
@@ -225,7 +234,7 @@ class CodePilotPipelineServiceTest {
         assertThat(paused.pipelineStatus()).isEqualTo(PipelineStatus.NEEDS_CLARIFICATION);
         assertThat(paused.clarificationSource()).isEqualTo("ARCHITECT");
         assertThat(paused.clarificationQuestions()).containsExactly("Should results be persisted?");
-        assertThat(paused.executionTrace()).containsExactly("validate_workspace", "pm_agent", "architect_agent");
+        assertThat(paused.executionTrace()).containsExactly("validate_workspace", "validate_requirement", "pm_agent", "architect_agent");
         verifyNoInteractions(developerAgentService, testerAgentService, prManagementService);
 
         PipelineResponse resumed = pipelineService.resume(paused.runId(), "No persistence");
@@ -264,7 +273,7 @@ class CodePilotPipelineServiceTest {
         assertThat(result.pipelineStatus()).isEqualTo(PipelineStatus.COMPLETED);
         assertThat(result.fixAttempts()).isEqualTo(1);
         assertThat(result.executionTrace()).containsExactly(
-                "validate_workspace", "pm_agent", "architect_agent",
+                "validate_workspace", "validate_requirement", "pm_agent", "architect_agent",
                 "developer_agent", "tester_agent",
                 "developer_agent", "tester_agent", "create_pr");
         verify(developerAgentService).implement(eq(arch), eq("demo-repo"), contains("Overflow not rejected"));
@@ -290,7 +299,7 @@ class CodePilotPipelineServiceTest {
         assertThat(result.pipelineStatus()).isEqualTo(PipelineStatus.COMPLETED);
         assertThat(result.fixAttempts()).isEqualTo(1);
         assertThat(result.executionTrace()).containsExactly(
-                "validate_workspace", "pm_agent", "architect_agent",
+                "validate_workspace", "validate_requirement", "pm_agent", "architect_agent",
                 "developer_agent", "developer_agent", "tester_agent", "create_pr");
     }
 
@@ -327,10 +336,43 @@ class CodePilotPipelineServiceTest {
     }
 
     @Test
+    void rejectsOffTopicRequirementBeforeCallingPmAgent() {
+        when(requirementGateService.evaluate("demo-repo", "what is docker?"))
+                .thenReturn(RequirementGateResult.reject(
+                        Verdict.OFF_TOPIC, Category.GENERAL_QA,
+                        "General conceptual question unrelated to modifying the workspace.",
+                        "Add a Dockerfile for this Spring Boot project."));
+
+        PipelineResponse result = pipelineService.run("demo-repo", "what is docker?", 1);
+
+        assertThat(result.pipelineStatus()).isEqualTo(PipelineStatus.REJECTED);
+        assertThat(result.stopReason()).contains("General conceptual question").contains("Dockerfile");
+        assertThat(result.executionTrace()).containsExactly("validate_workspace", "validate_requirement");
+        verifyNoInteractions(pmAgentService, techArchitectService, developerAgentService, testerAgentService, prManagementService);
+    }
+
+    @Test
+    void rejectsWhenPmAgentBackupGuardrailReturnsRejected() {
+        PmResponse rejectedPm = new PmResponse(
+                PmStatus.REJECTED, "Out of Scope Request",
+                "This asks for general trivia rather than a workspace change.",
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        when(pmAgentService.refine("tell me a joke about docker", "demo-repo", null)).thenReturn(rejectedPm);
+
+        PipelineResponse result = pipelineService.run("demo-repo", "tell me a joke about docker", 1);
+
+        assertThat(result.pipelineStatus()).isEqualTo(PipelineStatus.REJECTED);
+        assertThat(result.stopReason()).contains("general trivia");
+        assertThat(result.executionTrace()).containsExactly("validate_workspace", "validate_requirement", "pm_agent");
+        verifyNoInteractions(techArchitectService, developerAgentService, testerAgentService, prManagementService);
+    }
+
+    @Test
     void exposesMermaidGraphRepresentationWithAllNodes() {
         String mermaid = pipelineService.getGraphDiagram();
         assertThat(mermaid)
                 .contains("validate_workspace")
+                .contains("validate_requirement")
                 .contains("pm_agent")
                 .contains("architect_agent")
                 .contains("developer_agent")

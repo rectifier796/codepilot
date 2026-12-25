@@ -198,4 +198,15 @@ class PmResponseValidatorTest {
                 .isInstanceOf(InvalidPmResponseException.class)
                 .hasMessageContaining("status");
     }
+
+    @Test
+    void acceptsValidRejectedResponseWithoutRequirements() {
+        PmResponse rejected = new PmResponse(
+                PmStatus.REJECTED,
+                "Out of Scope Request",
+                "General conceptual question unrelated to modifying the workspace.",
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+
+        assertThatCode(() -> validator.validate(rejected)).doesNotThrowAnyException();
+    }
 }

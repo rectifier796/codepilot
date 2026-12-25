@@ -128,6 +128,13 @@ public class PmResponseValidator {
                 throw new InvalidPmResponseException(
                         "NEEDS_CLARIFICATION response requires at least one clarification question.");
             }
+            return;
+        }
+
+        if (response.status() == PmStatus.REJECTED) {
+            if (response.summary() == null || response.summary().isBlank()) {
+                throw new InvalidPmResponseException("REJECTED response must include a summary explaining the rejection.");
+            }
         }
     }
 

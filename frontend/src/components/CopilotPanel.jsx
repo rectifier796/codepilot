@@ -19,6 +19,7 @@ import { resumePipelineStream, streamPipeline } from '../api.js';
 
 const PIPELINE_STEPS = [
   { id: 'validate_workspace', label: 'Validate Workspace' },
+  { id: 'validate_requirement', label: 'Validate Requirement' },
   { id: 'pm_agent', label: 'PM Agent' },
   { id: 'architect_agent', label: 'Tech Architect' },
   { id: 'developer_agent', label: 'Developer Agent' },
@@ -380,7 +381,7 @@ export default function CopilotPanel({ workspaceId, onPipelineComplete, onFileCh
       const nodeStatus = data.status;
       const uiStatus = nodeStatus === 'NEEDS_CLARIFICATION' || nodeStatus === 'SKIPPED'
         ? 'warn'
-        : nodeStatus === 'BLOCKED' || nodeStatus === 'FAILED_VERIFICATION' || nodeStatus === 'FAILED'
+        : nodeStatus === 'BLOCKED' || nodeStatus === 'FAILED_VERIFICATION' || nodeStatus === 'FAILED' || nodeStatus === 'REJECTED'
           ? 'error'
           : 'done';
       updateRunMessage(runMsgId, (m) => ({

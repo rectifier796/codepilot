@@ -25,6 +25,7 @@ public class CodePilotState extends AgentState {
     public static final String MAX_FIX_ATTEMPTS = "maxFixAttempts";
     public static final String FIX_ATTEMPTS = "fixAttempts";
     public static final String FIX_FEEDBACK = "fixFeedback";
+    public static final String GATE_ALLOWED = "gateAllowed";
     public static final String PM_RESPONSE_JSON = "pmResponseJson";
     public static final String PM_STATUS = "pmStatus";
     public static final String ARCHITECT_RESPONSE_JSON = "architectResponseJson";
@@ -87,6 +88,10 @@ public class CodePilotState extends AgentState {
 
     public String fixFeedback() {
         return this.<String>value(FIX_FEEDBACK).orElse("");
+    }
+
+    public boolean gateAllowed() {
+        return this.<Boolean>value(GATE_ALLOWED).orElse(true);
     }
 
     public Optional<String> pmResponseJson() {
