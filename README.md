@@ -42,6 +42,9 @@ It pairs a **Spring Boot 4 / Java 21 / Spring AI / LangGraph4j** backend with a 
 ### 4. Independent Tester & Coverage Agent with Live Tool Calls
 ![CodePilot IDE showing Tester Agent tool calls and newly generated files](img/image3.png)
 
+### 5. Intent Gate & Read-Only Explainer Agent (`EXPLAINED`)
+![CodePilot IDE showing Validate Requirement routing a project question directly to the Explainer Agent](img/image4.png)
+
 ---
 
 ## Key Features
