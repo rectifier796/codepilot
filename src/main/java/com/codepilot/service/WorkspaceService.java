@@ -71,14 +71,19 @@ public class WorkspaceService {
         return createWithToken(name, gitUrl, null);
     }
 
-    /**
-     * Creates a workspace directory and clones a repository using an ephemeral HTTPS bearer/basic
-     * credential passed solely via a one-shot Git command header (never saved to {@code .git/config}
-     * and redacted from error messages).
-     */
     public WorkspaceResponse createWithToken(String name, String gitUrl, String accessToken) {
+        return createWithToken(name, gitUrl, accessToken, null);
+    }
+
+    /**
+     * Creates a workspace directory, optionally checks out a specific remote {@code branch}, and
+     * passes any HTTPS credential solely via a one-shot Git command header (never saved to
+     * {@code .git/config} and redacted from error messages).
+     */
+    public WorkspaceResponse createWithToken(String name, String gitUrl, String accessToken, String branch) {
         String validName = validateName(name);
         String validGitUrl = normalizeAndValidateGitUrl(gitUrl);
+        String validBranch = normalizeAndValidateBranch(branch);
 
         Path targetDir = rootDir.resolve(validName).normalize();
         if (!targetDir.startsWith(rootDir) || targetDir.equals(rootDir)) {
@@ -98,7 +103,11 @@ public class WorkspaceService {
 
         try {
             if (accessToken != null && !accessToken.isBlank()) {
-                executeAuthenticatedGitClone(validGitUrl, targetDir, accessToken.trim());
+                executeAuthenticatedGitClone(validGitUrl, targetDir, accessToken.trim(), validBranch);
+            } else if (validBranch != null) {
+                executeGitCloneCommand(
+                        List.of("git", "clone", "--branch", validBranch, "--", validGitUrl, targetDir.toString()),
+                        null, null);
             } else {
                 gitCloneExecutor.cloneRepository(validGitUrl, targetDir);
             }
@@ -229,11 +238,27 @@ public class WorkspaceService {
         }
     }
 
+    private static String normalizeAndValidateBranch(String branch) {
+        if (branch == null || branch.isBlank()) {
+            return null;
+        }
+        String trimmed = branch.trim();
+        if (trimmed.length() > 200) {
+            throw new IllegalArgumentException("Branch name exceeds maximum allowed length of 200 characters.");
+        }
+        if (trimmed.startsWith("-") || trimmed.contains("..") || trimmed.endsWith(".lock")
+                || WHITESPACE_OR_CONTROL_PATTERN.matcher(trimmed).find()) {
+            throw new IllegalArgumentException("Invalid Git branch name: " + trimmed);
+        }
+        return trimmed;
+    }
+
     private static void executeGitClone(String gitUrl, Path targetDir) {
         executeGitCloneCommand(List.of("git", "clone", "--", gitUrl, targetDir.toString()), null, null);
     }
 
-    private static void executeAuthenticatedGitClone(String gitUrl, Path targetDir, String accessToken) {
+    private static void executeAuthenticatedGitClone(
+            String gitUrl, Path targetDir, String accessToken, String branch) {
         String basic = Base64.getEncoder()
                 .encodeToString(("x-access-token:" + accessToken).getBytes(StandardCharsets.UTF_8));
         List<String> command = new ArrayList<>();
@@ -243,6 +268,10 @@ public class WorkspaceService {
             command.add("http.https://github.com/.extraheader=AUTHORIZATION: basic " + basic);
         }
         command.add("clone");
+        if (branch != null) {
+            command.add("--branch");
+            command.add(branch);
+        }
         command.add("--");
         command.add(gitUrl);
         command.add(targetDir.toString());

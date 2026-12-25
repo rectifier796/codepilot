@@ -139,21 +139,30 @@ class GitHubAppControllerTest {
         when(authService.authorizeAccessibleRepository("user-1", "alice/demo"))
                 .thenReturn(new AuthorizationGrant("user-1", 101L, "alice/demo", "main",
                         "https://github.com/alice/demo.git"));
+        when(authService.listBranches("user-1", "alice", "demo"))
+                .thenReturn(List.of("main", "develop"));
         when(tokenService.getInstallationToken(101L)).thenReturn("ghs_ephemeral");
-        when(workspaceService.createWithToken("my-demo", "https://github.com/alice/demo.git", "ghs_ephemeral"))
+        when(workspaceService.createWithToken("my-demo", "https://github.com/alice/demo.git", "ghs_ephemeral", "develop"))
                 .thenReturn(new WorkspaceResponse("my-demo", "C:/workspace/my-demo",
                         "https://github.com/alice/demo.git", true));
+
+        mockMvc.perform(get("/api/v1/github/repositories/alice/demo/branches")
+                        .header("X-CodePilot-User", "user-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0]").value("main"))
+                .andExpect(jsonPath("$[1]").value("develop"));
 
         mockMvc.perform(post("/api/v1/github/workspaces")
                         .header("X-CodePilot-User", "user-1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"workspaceName\":\"my-demo\",\"repoFullName\":\"alice/demo\"}"))
+                        .content("{\"workspaceName\":\"my-demo\",\"repoFullName\":\"alice/demo\",\"branch\":\"develop\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.name").value("my-demo"))
                 .andExpect(jsonPath("$.repoFullName").value("alice/demo"))
+                .andExpect(jsonPath("$.branch").value("develop"))
                 .andExpect(jsonPath("$.cloned").value(true));
 
-        verify(authService).recordWorkspaceBinding("my-demo", "user-1", 101L, "alice/demo", "main");
+        verify(authService).recordWorkspaceBinding("my-demo", "user-1", 101L, "alice/demo", "develop");
 
         when(workspaceService.create("blank-ws", null))
                 .thenReturn(new WorkspaceResponse("blank-ws", "C:/workspace/blank-ws", null, false));
@@ -169,13 +178,14 @@ class GitHubAppControllerTest {
 
         when(authService.listUserWorkspaceBindings("user-1"))
                 .thenReturn(List.of(new WorkspaceBindingEntry("my-demo",
-                        new WorkspaceBinding("user-1", 101L, "alice/demo", "main", "2026-06-01T00:00:00Z", "alice"))));
+                        new WorkspaceBinding("user-1", 101L, "alice/demo", "develop", "2026-06-01T00:00:00Z", "alice"))));
         when(workspaceService.resolveWorkspace("my-demo")).thenReturn(java.nio.file.Path.of("."));
 
         mockMvc.perform(get("/api/v1/github/workspaces").header("X-CodePilot-User", "user-1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].name").value("my-demo"))
-                .andExpect(jsonPath("$[0].repoFullName").value("alice/demo"));
+                .andExpect(jsonPath("$[0].repoFullName").value("alice/demo"))
+                .andExpect(jsonPath("$[0].branch").value("develop"));
     }
 
     @Test

@@ -174,6 +174,13 @@ public class GitHubDeviceFlowService {
         return client.fetchUserRepositories(token);
     }
 
+    public List<String> listBranches(String userId, String owner, String repo) {
+        String token = getUserToken(userId)
+                .orElseThrow(() -> new GitHubAuthorizationException(
+                        "No active GitHub session. Sign in with GitHub first."));
+        return client.fetchBranches(token, owner.trim(), repo.trim());
+    }
+
     public RepositorySummary requireRepositoryAccess(String userId, String repoFullName) {
         String normalized = repoFullName == null ? "" : repoFullName.trim().toLowerCase(Locale.ROOT);
         for (RepositorySummary repo : listRepositories(userId)) {
@@ -329,6 +336,29 @@ public class GitHubDeviceFlowService {
                     throw new GitHubAppException("Failed to list GitHub repositories for your account.");
                 }
             }
+
+            @Override
+            public List<String> fetchBranches(String accessToken, String owner, String repo) {
+                try {
+                    List<?> list = apiRest.get()
+                            .uri("/repos/{owner}/{repo}/branches?per_page=100", owner, repo)
+                            .header("Authorization", "Bearer " + accessToken)
+                            .retrieve()
+                            .body(List.class);
+                    if (list == null) {
+                        return List.of();
+                    }
+                    List<String> branches = new ArrayList<>();
+                    for (Object item : list) {
+                        if (item instanceof Map<?, ?> map && map.get("name") != null) {
+                            branches.add(map.get("name").toString());
+                        }
+                    }
+                    return branches;
+                } catch (RestClientException ex) {
+                    throw new GitHubAppException("Failed to list branches for " + owner + "/" + repo + ".");
+                }
+            }
         };
     }
 
@@ -403,5 +433,9 @@ public class GitHubDeviceFlowService {
         String fetchUserLogin(String accessToken);
 
         List<RepositorySummary> fetchUserRepositories(String accessToken);
+
+        default List<String> fetchBranches(String accessToken, String owner, String repo) {
+            return List.of();
+        }
     }
 }

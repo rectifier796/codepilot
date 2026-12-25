@@ -152,6 +152,19 @@ public class GitHubAppController {
         return authService.listRepositories(userId);
     }
 
+    @GetMapping("/repositories/{owner}/{repo}/branches")
+    public List<String> listBranches(
+            @PathVariable String owner,
+            @PathVariable String repo,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        String userId = resolveOrCreateUserId(request, response);
+        if (deviceFlowService.isConnected(userId)) {
+            return deviceFlowService.listBranches(userId, owner, repo);
+        }
+        return authService.listBranches(userId, owner, repo);
+    }
+
     @PutMapping("/repositories/selection")
     public Map<String, List<String>> updateSelection(
             @RequestBody RepositorySelectionRequest body,
@@ -179,6 +192,7 @@ public class GitHubAppController {
                         entry.workspaceId(),
                         dir.toString(),
                         entry.binding().repoFullName(),
+                        entry.binding().defaultBranch(),
                         cloned));
             } catch (RuntimeException ignored) {
                 // Skip workspaces whose directory was manually deleted from disk.
@@ -199,6 +213,7 @@ public class GitHubAppController {
         }
         String workspaceName = body.workspaceName().trim();
         String repoFullName = body.repoFullName() != null ? body.repoFullName().trim() : "";
+        String requestedBranch = body.branch() != null && !body.branch().isBlank() ? body.branch().trim() : null;
 
         if (deviceFlowService.isConnected(userId)) {
             String ownerLogin = deviceFlowService.getGithubLogin(userId).orElse(null);
@@ -206,34 +221,37 @@ public class GitHubAppController {
                 WorkspaceResponse created = workspaceService.create(workspaceName, null);
                 authService.recordWorkspaceBinding(created.name(), userId, 0L, null, null, ownerLogin);
                 return ResponseEntity.status(HttpStatus.CREATED)
-                        .body(new UserWorkspaceSummary(created.name(), created.path(), null, false));
+                        .body(new UserWorkspaceSummary(created.name(), created.path(), null, null, false));
             }
             RepositorySummary repo = deviceFlowService.requireRepositoryAccess(userId, repoFullName);
+            String targetBranch = requestedBranch != null ? requestedBranch : repo.defaultBranch();
             String token = deviceFlowService.getUserToken(userId)
                     .orElseThrow(() -> new GitHubAuthorizationException("No active GitHub session."));
-            WorkspaceResponse created = workspaceService.createWithToken(workspaceName, repo.cloneUrl(), token);
+            WorkspaceResponse created = workspaceService.createWithToken(
+                    workspaceName, repo.cloneUrl(), token, targetBranch);
             authService.recordWorkspaceBinding(
-                    created.name(), userId, 0L, repo.fullName(), repo.defaultBranch(), ownerLogin);
+                    created.name(), userId, 0L, repo.fullName(), targetBranch, ownerLogin);
             return ResponseEntity.status(HttpStatus.CREATED)
-                    .body(new UserWorkspaceSummary(created.name(), created.path(), repo.fullName(), true));
+                    .body(new UserWorkspaceSummary(created.name(), created.path(), repo.fullName(), targetBranch, true));
         }
 
         if (repoFullName.isEmpty()) {
             WorkspaceResponse created = workspaceService.create(workspaceName, null);
             authService.recordWorkspaceBinding(created.name(), userId, 0L, null, null);
             return ResponseEntity.status(HttpStatus.CREATED)
-                    .body(new UserWorkspaceSummary(created.name(), created.path(), null, false));
+                    .body(new UserWorkspaceSummary(created.name(), created.path(), null, null, false));
         }
 
         AuthorizationGrant grant = authService.authorizeAccessibleRepository(userId, repoFullName);
+        String targetBranch = requestedBranch != null ? requestedBranch : grant.defaultBranch();
         String installationToken = tokenService.getInstallationToken(grant.installationId());
         WorkspaceResponse created = workspaceService.createWithToken(
-                workspaceName, grant.cloneUrl(), installationToken);
+                workspaceName, grant.cloneUrl(), installationToken, targetBranch);
         authService.recordWorkspaceBinding(
-                created.name(), userId, grant.installationId(), grant.repoFullName(), grant.defaultBranch());
+                created.name(), userId, grant.installationId(), grant.repoFullName(), targetBranch);
 
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new UserWorkspaceSummary(created.name(), created.path(), grant.repoFullName(), true));
+                .body(new UserWorkspaceSummary(created.name(), created.path(), grant.repoFullName(), targetBranch, true));
     }
 
     @PostMapping("/repositories/{owner}/{repo}/workspace")
@@ -308,9 +326,9 @@ public class GitHubAppController {
     public record CloneWorkspaceRequest(String workspaceName) {
     }
 
-    public record CreateUserWorkspaceRequest(String workspaceName, String repoFullName) {
+    public record CreateUserWorkspaceRequest(String workspaceName, String repoFullName, String branch) {
     }
 
-    public record UserWorkspaceSummary(String name, String path, String repoFullName, boolean cloned) {
+    public record UserWorkspaceSummary(String name, String path, String repoFullName, String branch, boolean cloned) {
     }
 }

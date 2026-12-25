@@ -208,6 +208,12 @@ public class GitHubAppAuthService {
         return List.copyOf(byName.values());
     }
 
+    public List<String> listBranches(String userId, String owner, String repo) {
+        AuthorizationGrant grant = authorizeAccessibleRepository(userId, owner.trim() + "/" + repo.trim());
+        String installationToken = tokenService.getInstallationToken(grant.installationId());
+        return apiClient.fetchBranches(installationToken, owner.trim(), repo.trim());
+    }
+
     public List<String> updateSelectedRepositories(String userId, List<String> repoFullNames) {
         requireConnectedUser(userId);
         List<RepositorySummary> accessible = listRepositories(userId);
@@ -457,6 +463,29 @@ public class GitHubAppAuthService {
                     throw new GitHubAppException("Failed to list repositories for GitHub App installation.");
                 }
             }
+
+            @Override
+            public List<String> fetchBranches(String installationToken, String owner, String repo) {
+                try {
+                    List<?> list = apiRest.get()
+                            .uri("/repos/{owner}/{repo}/branches?per_page=100", owner, repo)
+                            .header("Authorization", "Bearer " + installationToken)
+                            .retrieve()
+                            .body(List.class);
+                    if (list == null) {
+                        return List.of();
+                    }
+                    List<String> branches = new ArrayList<>();
+                    for (Object item : list) {
+                        if (item instanceof Map<?, ?> map && map.get("name") != null) {
+                            branches.add(map.get("name").toString());
+                        }
+                    }
+                    return branches;
+                } catch (RestClientException ex) {
+                    throw new GitHubAppException("Failed to list branches for " + owner + "/" + repo + ".");
+                }
+            }
         };
     }
 
@@ -590,5 +619,9 @@ public class GitHubAppAuthService {
         InstallationRecord fetchInstallation(long installationId, String appJwt);
 
         List<RemoteRepository> fetchInstallationRepositories(String installationToken);
+
+        default List<String> fetchBranches(String installationToken, String owner, String repo) {
+            return List.of();
+        }
     }
 }

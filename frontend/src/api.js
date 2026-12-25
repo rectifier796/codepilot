@@ -75,16 +75,23 @@ export function cloneGitHubRepositoryWorkspace(owner, repo, workspaceName) {
   );
 }
 
+export function listGitHubBranches(owner, repo) {
+  return request(
+    `${API_BASE}/github/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`
+  );
+}
+
 export function listUserWorkspaces() {
   return request(`${API_BASE}/github/workspaces`);
 }
 
-export function createUserWorkspace({ workspaceName, repoFullName }) {
+export function createUserWorkspace({ workspaceName, repoFullName, branch }) {
   return request(`${API_BASE}/github/workspaces`, {
     method: 'POST',
     body: JSON.stringify({
       workspaceName: workspaceName.trim(),
       repoFullName: repoFullName ? repoFullName.trim() : null,
+      branch: branch ? branch.trim() : null,
     }),
   });
 }

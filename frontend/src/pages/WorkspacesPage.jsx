@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   createUserWorkspace,
+  listGitHubBranches,
   listGitHubRepositories,
   listUserWorkspaces,
 } from '../api.js';
@@ -30,6 +31,9 @@ export default function WorkspacesPage({
 
   const [name, setName] = useState('');
   const [selectedRepo, setSelectedRepo] = useState('');
+  const [branches, setBranches] = useState([]);
+  const [selectedBranch, setSelectedBranch] = useState('');
+  const [branchesLoading, setBranchesLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
 
@@ -54,11 +58,38 @@ export default function WorkspacesPage({
     loadData();
   }, [loadData]);
 
-  const handleRepoChange = (value) => {
+  const handleRepoChange = async (value) => {
     setSelectedRepo(value);
-    if (!name.trim() && value) {
+    setBranches([]);
+    setSelectedBranch('');
+    if (!value) {
+      return;
+    }
+    const repoObj = repos.find((r) => r.fullName === value);
+    if (!name.trim()) {
       const repoPart = value.split('/')[1] || value;
       setName(repoPart.replace(/[^A-Za-z0-9._-]/g, '-'));
+    }
+    const defaultBranch = repoObj?.defaultBranch || 'main';
+    setSelectedBranch(defaultBranch);
+
+    const [owner, repoName] = value.split('/');
+    if (!owner || !repoName) {
+      return;
+    }
+    setBranchesLoading(true);
+    try {
+      const branchList = await listGitHubBranches(owner, repoName);
+      if (Array.isArray(branchList) && branchList.length > 0) {
+        setBranches(branchList);
+        setSelectedBranch(branchList.includes(defaultBranch) ? defaultBranch : branchList[0]);
+      } else {
+        setBranches([defaultBranch]);
+      }
+    } catch {
+      setBranches([defaultBranch]);
+    } finally {
+      setBranchesLoading(false);
     }
   };
 
@@ -74,9 +105,12 @@ export default function WorkspacesPage({
       const created = await createUserWorkspace({
         workspaceName: name,
         repoFullName: selectedRepo || null,
+        branch: selectedRepo ? selectedBranch || null : null,
       });
       setName('');
       setSelectedRepo('');
+      setBranches([]);
+      setSelectedBranch('');
       await loadData();
       if (created?.name) {
         onSelectWorkspace(created.name);
@@ -171,6 +205,33 @@ export default function WorkspacesPage({
               </select>
             </label>
 
+            {selectedRepo && (
+              <label className="field">
+                <span>Branch {branchesLoading ? '(loading...)' : ''}</span>
+                {branches.length > 0 ? (
+                  <select
+                    value={selectedBranch}
+                    onChange={(e) => setSelectedBranch(e.target.value)}
+                    disabled={creating || branchesLoading}
+                  >
+                    {branches.map((branch) => (
+                      <option key={branch} value={branch}>
+                        {branch}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    placeholder="e.g. main"
+                    value={selectedBranch}
+                    onChange={(e) => setSelectedBranch(e.target.value)}
+                    disabled={creating || branchesLoading}
+                  />
+                )}
+              </label>
+            )}
+
             {repos.length === 0 && !loading && (
               <div className="gh-note">
                 No repositories granted to this GitHub App yet. Use <strong>Manage repos</strong>{' '}
@@ -234,6 +295,11 @@ export default function WorkspacesPage({
                         <span className={`ws-badge ${ws.cloned ? 'git' : 'blank'}`}>
                           {ws.repoFullName || (ws.cloned ? 'Git Repo' : 'Blank')}
                         </span>
+                        {ws.cloned && ws.branch && (
+                          <span className="ws-badge branch">
+                            <GitBranch size={10} /> {ws.branch}
+                          </span>
+                        )}
                       </div>
                       <div className="workspace-item-path" title={ws.path}>
                         {ws.path}

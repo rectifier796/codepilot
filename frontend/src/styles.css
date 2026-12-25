@@ -1777,3 +1777,11 @@ select {
   color: var(--text-bright);
   text-decoration: underline;
 }
+
+.ws-badge.branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(86, 156, 214, 0.16);
+  color: #9cdcfe;
+}
