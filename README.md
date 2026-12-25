@@ -1,6 +1,6 @@
 # CodePilot
 
-**CodePilot** is an AI-powered software delivery IDE that connects to your GitHub account via a **GitHub App**, clones repositories into isolated local workspaces, and runs a LangGraph4j-orchestrated multi-agent pipeline to take a plain-English feature request all the way from **requirements → architecture → code → independent tests → GitHub Pull Request**.
+**CodePilot** is an AI-powered software delivery IDE that connects to your GitHub account via **zero-secret OAuth Device Flow** (just like `gh auth login` and VS Code), clones repositories and branches into isolated local workspaces, and runs a LangGraph4j-orchestrated multi-agent pipeline to take a plain-English feature request all the way from **requirements → architecture → code → independent tests → GitHub Pull Request**.
 
 It pairs a **Spring Boot 4 / Java 21 / Spring AI / LangGraph4j** backend with a **VS Code–style React (Vite)** frontend that streams every pipeline step, tool call, clarification prompt, and file update in real time over Server-Sent Events (SSE).
 
@@ -16,10 +16,9 @@ It pairs a **Spring Boot 4 / Java 21 / Spring AI / LangGraph4j** backend with a 
 - [Prerequisites](#prerequisites)
 - [Setup Guide](#setup-guide)
   - [1. Clone the Repository](#1-clone-the-repository)
-  - [2. Create & Configure a GitHub App](#2-create--configure-a-github-app)
-  - [3. Add Your Credentials Locally](#3-add-your-credentials-locally)
-  - [4. Start the Backend](#4-start-the-backend)
-  - [5. Start the Frontend](#5-start-the-frontend)
+  - [2. Add Your OpenAI Key Locally](#2-add-your-openai-key-locally)
+  - [3. Start the Backend](#3-start-the-backend)
+  - [4. Start the Frontend](#4-start-the-frontend)
 - [How to Use CodePilot](#how-to-use-codepilot)
 - [API Reference](#api-reference)
 - [Security Model](#security-model)
@@ -30,12 +29,15 @@ It pairs a **Spring Boot 4 / Java 21 / Spring AI / LangGraph4j** backend with a 
 
 ## Key Features
 
-- **GitHub App Authentication (No PATs, No Database)**
-  - Sign in with GitHub using a proper GitHub App (`RS256` App JWT + short-lived 1-hour installation access tokens).
-  - Non-secret session metadata (user↔installation mapping, selected repos, workspace bindings) is persisted locally in `data/github-app-state.json` — no database required.
-- **Isolated Workspaces**
+- **Zero-Secret GitHub Authentication (No PATs, No Private Keys, No Database)**
+  - Uses **GitHub OAuth Device Flow** with a public client ID (`Ov23liP0Pv2VZwpTcTiQ`) out of the box — anyone who clones the repo just sets `OPENAI_API_KEY`, clicks **Connect with GitHub**, and approves the one-time 8-character code on GitHub.
+  - Tokens live **strictly in backend JVM memory** and are cleared on **Disconnect** or server restart.
+  - Non-secret workspace ownership metadata is persisted locally in `data/github-app-state.json` — no database required.
+  - Also supports an optional full **GitHub App** mode (`RS256` JWT + 1-hour installation access tokens) for shared team servers.
+- **Isolated Workspaces with Branch Selection**
   - Each workspace lives under the configurable root `workspace/` directory.
-  - Create a workspace by entering a name and choosing a GitHub repository from your dropdown (or leave it blank for an empty workspace).
+  - Create a workspace by entering a name, choosing a GitHub repository from the dropdown, and selecting the **target branch** (or leave blank for an empty workspace).
+  - Automated Pull Requests target the exact branch you selected when creating the workspace.
   - Cloned repositories use a one-shot Git HTTP auth header so tokens are never saved in `.git/config`.
 - **LangGraph4j Multi-Agent Orchestration**
   - **PM Agent** inspects the codebase and refines your request into structured functional requirements, acceptance criteria, and edge cases.
@@ -132,7 +134,7 @@ CodePilot/
 - **Node.js 18+** and **npm**
 - **Git** installed and available on `PATH`
 - An **OpenAI API key**
-- A **GitHub account** (to register your own GitHub App)
+- A **GitHub account** *(no PAT or GitHub App setup required!)*
 
 ---
 
@@ -220,14 +222,17 @@ The React IDE starts on **`http://localhost:5173`** (Vite proxies `/api` request
 
 1. **Sign in with GitHub**
    - Open `http://localhost:5173` and click **Connect with GitHub**.
-   - Returning users who already installed the app redirect directly back to **Your Workspaces**.
-   - First-time users are automatically guided to install the GitHub App and select repositories.
+   - CodePilot displays a one-time **8-character verification code** (auto-copied to your clipboard).
+   - Click **Open GitHub to Authorize**, paste the code at `https://github.com/login/device`, and click **Authorize**.
+   - CodePilot detects approval automatically and opens **Your Workspaces**.
+   - *(Note: When using the default OAuth App, GitHub displays **"Full control of private repositories"** for the `repo` scope — this is GitHub's smallest scope allowing branch pushes and PRs on private repos. CodePilot does not delete repos, change account settings, or persist the token.)*
 
 2. **Create or Open a Workspace**
    - In **Create Workspace**, enter a **Workspace Name**.
-   - Choose a repository from the **GitHub Repository** dropdown *(or select **Blank workspace**)* and click **Create & Open Workspace**.
-   - Need access to more repositories? Click **Manage repos** next to the dropdown to update your GitHub App installation, then click the refresh button.
-   - All workspaces you create appear under **Your Workspaces** with their linked repo badge.
+   - Choose a repository from the **GitHub Repository** dropdown *(or select **Blank workspace**)*.
+   - Once a repository is selected, a **Branch** dropdown loads automatically (defaulting to the repo's default branch). Pick the branch you want to clone and open PRs against.
+   - Click **Create & Open Workspace**.
+   - All workspaces you create appear under **Your Workspaces** with their repository and branch badges.
 
 3. **Make Changes with the Multi-Agent Copilot**
    - The IDE opens with the **Explorer** on the left, **VS Code–style code editor** in the center, and **CodePilot Copilot** on the right.
@@ -249,19 +254,22 @@ The React IDE starts on **`http://localhost:5173`** (Vite proxies `/api` request
 
 ## API Reference
 
-### GitHub App & User Workspaces (`/api/v1/github`)
+### GitHub Auth & User Workspaces (`/api/v1/github`)
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/status` | Current session GitHub App connection status (no secrets/tokens) |
-| `GET` | `/connect` | Generates CSRF-protected GitHub authorization URL |
-| `GET` | `/callback` | Handles GitHub OAuth/App installation callback and redirects to UI |
-| `GET` | `/repositories` | Lists repositories accessible under the user's installation(s) |
-| `PUT` | `/repositories/selection` | Persists the user's selected repository allowlist |
+| `GET` | `/status` | Current session GitHub connection status (no secrets/tokens) |
+| `POST` | `/device/start` | Starts GitHub OAuth Device Flow and returns the one-time user code |
+| `POST` | `/device/poll` | Polls GitHub until the user approves the device login |
+| `GET` | `/connect` | *(Optional GitHub App mode)* Generates CSRF-protected authorize URL |
+| `GET` | `/callback` | *(Optional GitHub App mode)* Handles OAuth/App installation callback |
+| `GET` | `/repositories` | Lists repositories accessible to the connected GitHub account |
+| `GET` | `/repositories/{owner}/{repo}/branches` | Lists branches for a selected repository |
+| `PUT` | `/repositories/selection` | *(Optional GitHub App mode)* Persists selected repository allowlist |
 | `GET` | `/workspaces` | Lists workspaces owned by the connected user |
-| `POST` | `/workspaces` | Creates a workspace (`{ workspaceName, repoFullName? }`) |
+| `POST` | `/workspaces` | Creates a workspace (`{ workspaceName, repoFullName?, branch? }`) |
 | `POST` | `/repositories/{owner}/{repo}/workspace` | Clones a selected repo into an isolated workspace |
-| `DELETE` | `/connection` | Disconnects GitHub App and evicts cached installation tokens |
+| `DELETE` | `/connection` | Disconnects GitHub and evicts all in-memory tokens |
 
 ### Workspaces & Files (`/api/v1/workspaces`)
 
@@ -296,13 +304,13 @@ The React IDE starts on **`http://localhost:5173`** (Vite proxies `/api` request
 
 ## Security Model
 
-- **User OAuth access tokens** are never stored — used in memory during `/callback` only to fetch your username and installations, then discarded immediately.
-- **GitHub App RS256 JWTs** are signed on demand from your `.pem` key (supports both PKCS#1 and PKCS#8) with a 9-minute lifetime and are never cached or logged.
-- **Installation access tokens** (~1-hour lifetime) live **only in backend JVM memory**, refresh 5 minutes before expiry, and are evicted on disconnect.
+- **Zero secrets in the repo:** The default Device Flow uses only a public `client_id` (`Ov23liP0Pv2VZwpTcTiQ`) — no PAT, client secret, or `.pem` private key is required or committed.
+- **In-memory tokens only:** Device Flow user tokens and *(optional)* GitHub App installation tokens live **strictly in backend JVM memory**, never in browser storage, cookies, `data/github-app-state.json`, `.git/config`, logs, or LLM prompts, and are evicted immediately on **Disconnect** or server restart.
 - **Browser cookies** (`cp_session`) contain only an opaque random UUID (`HttpOnly; SameSite=Lax`).
 - **Git clone/push** uses one-shot `-c http.https://github.com/.extraheader=...` headers; credentials are never stored in `.git/config` and are redacted from error messages.
 - **Secrets stay out of Git:** `.gitignore` excludes `application-local.properties`, `*.local.properties`, `*.pem`, `.env*`, `data/`, `workspace/`, and build outputs.
-- **Safe PR guardrails:** CodePilot never pushes to `main`/`master`, verifies that `origin` matches the bound authorized repository, blocks PR creation if tests fail, and never merges automatically.
+- **Safe PR guardrails:** CodePilot never pushes to `main`/`master`, verifies that `origin` matches the bound repository, blocks PR creation if tests fail, opens PRs against the branch you selected, and never merges automatically.
+- **Want per-repository fine-grained permissions?** Set `GITHUB_DEVICE_CLIENT_ID` to a **GitHub App** client ID (with **Enable Device Flow** checked and only `Contents: Read and write`, `Pull requests: Read and write`, `Metadata: Read-only`) — still no secret or `.pem` key needed.
 
 ---
 
@@ -329,15 +337,13 @@ npm run build
 
 ## Troubleshooting
 
-- **`Failed to list user GitHub App installations.`**
-  - Verify `codepilot.github.oauth-client-id` starts with **`Iv...`** (from your **GitHub App** page under **Settings → Developer settings → GitHub Apps**), **not** `Ov...` (from a standalone OAuth App).
-- **Redirected back to `http://localhost:5173/?code=...` instead of logging in**
-  - Set the **Redirect URI** on your GitHub App settings page to `http://localhost:8080/api/v1/github/callback`. *(The frontend also forwards `?code=...&state=...` automatically to `/api/v1/github/callback` as a fallback.)*
-- **GitHub sends you to `github.com/settings/installations/<id>` after clicking Connect**
-  - That happens only when `oauth-client-id` / `oauth-client-secret` are missing (forcing the `/installations/new` flow). Set both values in `application-local.properties` and restart the backend.
-- **Private key not found on Windows**
-  - Use forward slashes `/` in `application-local.properties` (e.g. `C:/github/your-app.private-key.pem`) so backslashes aren't treated as escape characters.
+- **`Failed to start GitHub Device Flow. Ensure 'Enable Device Flow' is checked...`**
+  - If you overrode `GITHUB_DEVICE_CLIENT_ID` with your own OAuth App or GitHub App, verify **Enable Device Flow** is checked in that app's settings on GitHub.
+- **Branch dropdown stays on only `main` or fails to load**
+  - Verify your GitHub session is still active (click **Disconnect** and sign in again if the backend restarted — tokens live in memory only).
+- **Pull Request creation is skipped**
+  - Check that the workspace was created from the **GitHub Repository** dropdown (not blank), tests passed with zero failures/errors, there are uncommitted changes in the workspace, and `codepilot.github.enabled=true`.
 - **Target workspace build fails without Maven on `PATH`**
   - `WorkspaceVerificationTools` checks the workspace's own `mvnw` first, then `PATH`, `MAVEN_HOME`/`M2_HOME`, and finally `~/.m2/wrapper/dists/`. Install Maven or include `mvnw` in target projects for best results.
-- **GitHub App PR creation is skipped**
-  - Check that the workspace was created from the **GitHub Repository** dropdown (not blank), tests passed with zero failures/errors, there are uncommitted changes in the workspace, and `codepilot.github.enabled=true`.
+- *(Optional GitHub App mode)* **`Failed to list user GitHub App installations.`**
+  - Verify `codepilot.github.oauth-client-id` starts with **`Iv...`** (from your **GitHub App** page), **not** `Ov...` (from a standalone OAuth App), and use forward slashes `/` in Windows `.pem` paths.
