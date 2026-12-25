@@ -56,6 +56,12 @@ It pairs a **Spring Boot 4 / Java 21 / Spring AI / LangGraph4j** backend with a 
   - Create a workspace by entering a name, choosing a GitHub repository from the dropdown, and selecting the **target branch** (or leave blank for an empty workspace).
   - Automated Pull Requests target the exact branch you selected when creating the workspace.
   - Cloned repositories use a one-shot Git HTTP auth header so tokens are never saved in `.git/config`.
+- **3-Layer Requirement Gate & Read-Only Explainer Agent**
+  - **Validate Requirement (`validate_requirement`):**
+    1. *Layer 1 (zero-cost deterministic):* blocks empty, too-short, oversized, spam, greetings, and prompt-injection inputs before touching any LLM.
+    2. *Layer 2 (lightweight zero-tool LLM classifier):* classifies input as a real SDLC requirement (`allow`), a codebase explanation question (`explain`), or off-topic/unsafe (`reject`).
+    3. *Layer 3 (PM Agent backup guardrail):* if an off-topic request ever slips through, PM skips all tools and returns `REJECTED`.
+  - **Explainer Agent (`explainer_agent`):** answers questions about your workspace project (*"How does AddController work?"*, *"What endpoints are exposed here?"*) strictly **read-only** without entering the SDLC pipeline. Renders detailed GitHub-flavored Markdown with syntax-highlighted code blocks, tables, and clickable **Key Files** links that open straight in the editor.
 - **LangGraph4j Multi-Agent Orchestration**
   - **PM Agent** inspects the codebase and refines your request into structured functional requirements, acceptance criteria, and edge cases.
   - **Tech Architect Agent** inspects the codebase and produces the component design, API contracts, data models, implementation plan, and testing strategy.
@@ -76,10 +82,15 @@ It pairs a **Spring Boot 4 / Java 21 / Spring AI / LangGraph4j** backend with a 
 
 ```mermaid
 flowchart LR
-    U["User (Browser)"] --> L["Login with GitHub App"]
+    U["User (Browser)"] --> L["Login with GitHub"]
     L --> W["Select / Create Workspace"]
     W --> V["validate_workspace"]
-    V --> PM["pm_agent"]
+    V --> G["validate_requirement (3-Layer Gate)"]
+    G -- "OFF_TOPIC / UNSAFE" --> REJ["END (REJECTED)"]
+    G -- "PROJECT_QUESTION" --> EXP["explainer_agent (Read-Only)"]
+    EXP --> DONE_E["END (EXPLAINED)"]
+    G -- "VALID / NEEDS_CLARIFICATION" --> PM["pm_agent"]
+    PM -- "REJECTED (Backup Guardrail)" --> REJ
     PM -- "Needs User Clarification" --> U
     PM -- "READY" --> AR["architect_agent"]
     AR -- "Clarification -> PM" --> PM
@@ -97,11 +108,11 @@ flowchart LR
 
 CodePilot enforces strict least-privilege access across all 18 workspace-scoped Spring AI `@Tool` methods:
 
-| Tool Group | Tools | PM | Architect | Developer | Tester |
-| --- | --- | :---: | :---: | :---: | :---: |
-| **Read-only Repository** (`WorkspaceRepositoryTools`) | `get_repository_structure`, `search_code`, `read_file`, `find_symbol`, `get_file_dependencies`, `search_references` | Yes | Yes | Yes | Yes |
-| **Workspace Write** (`WorkspaceWriteTools`) | `create_file`, `update_file`, `delete_file`, `apply_patch`, `move_file`, `get_git_diff` | No | No | Yes | Yes |
-| **Build & Verification** (`WorkspaceVerificationTools`) | `run_build`, `run_tests`, `run_specific_test`, `get_build_logs`, `get_test_results`, `run_static_analysis` | No | No | Yes | Yes |
+| Tool Group | Tools | Explainer | PM | Architect | Developer | Tester |
+| --- | --- | :---: | :---: | :---: | :---: | :---: |
+| **Read-only Repository** (`WorkspaceRepositoryTools`) | `get_repository_structure`, `search_code`, `read_file`, `find_symbol`, `get_file_dependencies`, `search_references` | Yes | Yes | Yes | Yes | Yes |
+| **Workspace Write** (`WorkspaceWriteTools`) | `create_file`, `update_file`, `delete_file`, `apply_patch`, `move_file`, `get_git_diff` | No | No | No | Yes | Yes |
+| **Build & Verification** (`WorkspaceVerificationTools`) | `run_build`, `run_tests`, `run_specific_test`, `get_build_logs`, `get_test_results`, `run_static_analysis` | No | No | No | Yes | Yes |
 
 All tools validate paths strictly against the target `workspaceId` directory (blocking path traversal and symlinks). GitHub authentication and Pull Request operations remain strictly outside all AI agent tools and prompts.
 
@@ -126,17 +137,17 @@ CodePilot/
 │   ├── github/          # GitHub App properties, RS256 JWT, token cache, JSON store, auth service
 │   ├── graph/           # LangGraph4j pipeline state, SSE event bus, orchestration service
 │   ├── model/           # Request/response records & enums
-│   ├── service/         # PM, Architect, Developer, Tester, Workspace, PR Management, Retry
+│   ├── service/         # Gate, Explainer, PM, Architect, Developer, Tester, Workspace, PR, Retry
 │   ├── tools/           # Workspace-scoped Spring AI @Tool implementations
 │   └── validator/       # Structured response validators
 ├── src/main/resources/
 │   ├── application.properties
 │   ├── application-local.properties   # (gitignored — put your secrets here)
-│   └── prompts/                       # System prompts for PM, Architect, Developer, Tester
+│   └── prompts/                       # System prompts for Gate, Explainer, PM, Architect, Dev, Tester
 ├── src/test/java/com/codepilot/       # Unit & WebMvcTest suite
 ├── frontend/
 │   ├── src/pages/       # LoginPage, WorkspacesPage, IdePage
-│   ├── src/components/  # FileTree, CodeEditor, CopilotPanel
+│   ├── src/components/  # FileTree, CodeEditor, CopilotPanel, MarkdownView
 │   ├── src/api.js       # REST + SSE client
 │   └── vite.config.js   # Proxies /api -> http://localhost:8080
 ├── workspace/           # (gitignored) Isolated cloned/blank user workspaces
@@ -199,6 +210,8 @@ Other optional settings:
 | Environment Variable | Property | Default |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | `spring.ai.openai.api-key` | *(required)* |
+| `CODEPILOT_GATE_ENABLED` | `codepilot.gate.enabled` | `true` |
+| `CODEPILOT_GATE_MODEL` | `codepilot.gate.model` | *(uses default model; e.g. set `gpt-4o-mini` / `gpt-4.1-mini`)* |
 | `CODEPILOT_WORKSPACE_DIR` | `codepilot.workspace.root-dir` | `workspace` |
 | `CODEPILOT_PR_ENABLED` | `codepilot.github.enabled` | `true` |
 | `CODEPILOT_PR_BASE_BRANCH` | `codepilot.github.base-branch` | auto-detected (`main`) |
@@ -251,16 +264,18 @@ The React IDE starts on **`http://localhost:5173`** (Vite proxies `/api` request
    - Click **Create & Open Workspace**.
    - All workspaces you create appear under **Your Workspaces** with their repository and branch badges.
 
-3. **Make Changes with the Multi-Agent Copilot**
+3. **Ask Questions or Make Changes in the Copilot Panel**
    - The IDE opens with the **Explorer** on the left, **VS Code–style code editor** in the center, and **CodePilot Copilot** on the right.
-   - Type your feature requirement (e.g. *"Add input validation and unit tests for the user registration endpoint"*) and press **Send** (or `Ctrl+Enter`).
-   - Watch each step live in the Copilot stepper:
-     1. Workspace validation
-     2. **PM Agent** requirements refinement (with live tool calls)
-     3. **Tech Architect Agent** design blueprint
-     4. **Developer Agent** code generation, file writes, build & tests
-     5. **Tester Agent** independent tests, coverage checks & auto-retry loop if any test fails
-     6. **Create Pull Request** — pushes a new `codepilot/...` feature branch and displays the PR link when all tests pass.
+   - **Ask about your project** (e.g. *"What endpoints are available?"*, *"Explain how AddController works"*): routed directly to the read-only **Explainer Agent** — skips the SDLC pipeline and returns a detailed, Markdown-formatted answer with syntax-highlighted code blocks, tables, and clickable **Key Files** chips.
+   - **Off-topic / spam / unsafe prompts** (e.g. *"what is docker?"*, *"hi"*): blocked immediately at **Validate Requirement** with a helpful example rewrite.
+   - **Request a code change** (e.g. *"Add input validation and unit tests for the user registration endpoint"*): runs the full LangGraph4j SDLC pipeline live over SSE:
+     1. **Validate Workspace**
+     2. **Validate Requirement** (3-layer intent gate)
+     3. **PM Agent** requirements refinement (with live tool calls)
+     4. **Tech Architect Agent** design blueprint
+     5. **Developer Agent** code generation, file writes, build & tests
+     6. **Tester Agent** independent tests, coverage checks & auto-retry loop if any test fails
+     7. **Create Pull Request** — pushes a new `codepilot/...` feature branch and displays the PR link when all tests pass.
    - If the PM or Architect Agent asks clarifying questions, reply directly in the Copilot input box to resume the exact same run.
 
 4. **Review & Save**
@@ -312,6 +327,7 @@ The React IDE starts on **`http://localhost:5173`** (Vite proxies `/api` request
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
+| `POST` | `/api/v1/explainer/ask?workspaceId=...` | Ask the standalone read-only Explainer Agent (`{ question }`) |
 | `POST` | `/api/v1/pm/refine` | Run PM Agent directly (requires `workspaceId`) |
 | `POST` | `/api/v1/architect/design?workspaceId=...` | Run Tech Architect Agent directly |
 | `POST` | `/api/v1/developer/implement?workspaceId=...` | Run Developer Agent directly |
