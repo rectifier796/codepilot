@@ -11,6 +11,7 @@ import com.codepilot.model.ClarificationTarget;
 import com.codepilot.model.DeveloperResponse;
 import com.codepilot.model.DeveloperResponse.VerificationReport;
 import com.codepilot.model.DeveloperStatus;
+import com.codepilot.model.ExplainerResponse;
 import com.codepilot.model.PipelineResponse;
 import com.codepilot.model.PipelineStatus;
 import com.codepilot.model.PmResponse;
@@ -21,6 +22,7 @@ import com.codepilot.model.TesterResponse;
 import com.codepilot.model.TesterResponse.FailureReport;
 import com.codepilot.model.TesterStatus;
 import com.codepilot.service.DeveloperAgentService;
+import com.codepilot.service.ExplainerAgentService;
 import com.codepilot.service.PmAgentService;
 import com.codepilot.service.PrManagementService;
 import com.codepilot.service.RequirementGateService;
@@ -63,6 +65,7 @@ public class CodePilotPipelineService {
 
     static final String NODE_VALIDATE_WORKSPACE = "validate_workspace";
     static final String NODE_VALIDATE_REQUIREMENT = "validate_requirement";
+    static final String NODE_EXPLAINER_AGENT = "explainer_agent";
     static final String NODE_PM_AGENT = "pm_agent";
     static final String NODE_ARCHITECT_AGENT = "architect_agent";
     static final String NODE_DEVELOPER_AGENT = "developer_agent";
@@ -73,6 +76,7 @@ public class CodePilotPipelineService {
 
     private final WorkspaceService workspaceService;
     private final RequirementGateService requirementGateService;
+    private final ExplainerAgentService explainerAgentService;
     private final PmAgentService pmAgentService;
     private final TechArchitectService techArchitectService;
     private final DeveloperAgentService developerAgentService;
@@ -87,6 +91,7 @@ public class CodePilotPipelineService {
     public CodePilotPipelineService(
             WorkspaceService workspaceService,
             RequirementGateService requirementGateService,
+            ExplainerAgentService explainerAgentService,
             PmAgentService pmAgentService,
             TechArchitectService techArchitectService,
             DeveloperAgentService developerAgentService,
@@ -95,6 +100,7 @@ public class CodePilotPipelineService {
             ObjectMapper objectMapper) {
         this.workspaceService = workspaceService;
         this.requirementGateService = requirementGateService;
+        this.explainerAgentService = explainerAgentService;
         this.pmAgentService = pmAgentService;
         this.techArchitectService = techArchitectService;
         this.developerAgentService = developerAgentService;
@@ -106,13 +112,26 @@ public class CodePilotPipelineService {
 
     public CodePilotPipelineService(
             WorkspaceService workspaceService,
+            RequirementGateService requirementGateService,
             PmAgentService pmAgentService,
             TechArchitectService techArchitectService,
             DeveloperAgentService developerAgentService,
             TesterAgentService testerAgentService,
             PrManagementService prManagementService,
             ObjectMapper objectMapper) {
-        this(workspaceService, null, pmAgentService, techArchitectService, developerAgentService,
+        this(workspaceService, requirementGateService, null, pmAgentService, techArchitectService,
+                developerAgentService, testerAgentService, prManagementService, objectMapper);
+    }
+
+    public CodePilotPipelineService(
+            WorkspaceService workspaceService,
+            PmAgentService pmAgentService,
+            TechArchitectService techArchitectService,
+            DeveloperAgentService developerAgentService,
+            TesterAgentService testerAgentService,
+            PrManagementService prManagementService,
+            ObjectMapper objectMapper) {
+        this(workspaceService, null, null, pmAgentService, techArchitectService, developerAgentService,
                 testerAgentService, prManagementService, objectMapper);
     }
 
@@ -232,6 +251,7 @@ public class CodePilotPipelineService {
         DeveloperResponse developerResponse = readJson(finalState.developerResponseJson().orElse(null), DeveloperResponse.class);
         TesterResponse testerResponse = readJson(finalState.testerResponseJson().orElse(null), TesterResponse.class);
         PrResult prResult = readJson(finalState.prResultJson().orElse(null), PrResult.class);
+        ExplainerResponse explainerResponse = readJson(finalState.explainerResponseJson().orElse(null), ExplainerResponse.class);
         List<String> questions = readStringList(finalState.clarificationQuestionsJson().orElse(null));
         String clarificationSource = finalState.clarificationSource().isBlank() ? null : finalState.clarificationSource();
 
@@ -269,7 +289,8 @@ public class CodePilotPipelineService {
                 finalState.stopReason(),
                 clarificationSource,
                 questions,
-                finalState.executionTrace());
+                finalState.executionTrace(),
+                explainerResponse);
     }
 
     private CompiledGraph<CodePilotState> buildGraph() {
@@ -278,6 +299,7 @@ public class CodePilotPipelineService {
 
             graph.addNode(NODE_VALIDATE_WORKSPACE, node_async(this::validateWorkspaceNode));
             graph.addNode(NODE_VALIDATE_REQUIREMENT, node_async(this::validateRequirementNode));
+            graph.addNode(NODE_EXPLAINER_AGENT, node_async(this::explainerAgentNode));
             graph.addNode(NODE_PM_AGENT, node_async(this::pmAgentNode));
             graph.addNode(NODE_ARCHITECT_AGENT, node_async(this::architectAgentNode));
             graph.addNode(NODE_DEVELOPER_AGENT, node_async(this::developerAgentNode));
@@ -299,7 +321,10 @@ public class CodePilotPipelineService {
                     edge_async(this::routeAfterRequirementGate),
                     Map.of(
                             "allow", NODE_PM_AGENT,
+                            "explain", NODE_EXPLAINER_AGENT,
                             "reject", END));
+
+            graph.addEdge(NODE_EXPLAINER_AGENT, END);
 
             graph.addConditionalEdges(
                     NODE_PM_AGENT,
@@ -385,6 +410,21 @@ public class CodePilotPipelineService {
         RequirementGateResult gate = requirementGateService.evaluate(state.workspaceId(), state.requirement());
         long durationMs = System.currentTimeMillis() - start;
 
+        if (gate.isExplanation() && explainerAgentService != null) {
+            emit(listener, PipelineEvent.of("node_completed", NODE_VALIDATE_REQUIREMENT,
+                    "Project question detected — routing to Explainer Agent.",
+                    Map.of(
+                            "durationMs", durationMs,
+                            "status", "READY",
+                            "route", "explain",
+                            "summary", "Project explanation query (skipping SDLC pipeline)."
+                    )));
+            return Map.of(
+                    CodePilotState.GATE_ALLOWED, false,
+                    CodePilotState.GATE_ROUTE, "explain",
+                    CodePilotState.EXECUTION_TRACE, List.of(NODE_VALIDATE_REQUIREMENT));
+        }
+
         if (!gate.isAllowed()) {
             String stopMessage = gate.reason()
                     + (gate.suggestion() != null && !gate.suggestion().isBlank()
@@ -399,6 +439,7 @@ public class CodePilotPipelineService {
                     )));
             return Map.of(
                     CodePilotState.GATE_ALLOWED, false,
+                    CodePilotState.GATE_ROUTE, "reject",
                     CodePilotState.PIPELINE_STATUS, PipelineStatus.REJECTED.name(),
                     CodePilotState.STOP_REASON, stopMessage,
                     CodePilotState.EXECUTION_TRACE, List.of(NODE_VALIDATE_REQUIREMENT));
@@ -409,15 +450,45 @@ public class CodePilotPipelineService {
                 Map.of(
                         "durationMs", durationMs,
                         "status", "READY",
+                        "route", "allow",
                         "summary", "Valid requirement (" + gate.category() + ")."
                 )));
         return Map.of(
                 CodePilotState.GATE_ALLOWED, true,
+                CodePilotState.GATE_ROUTE, "allow",
                 CodePilotState.EXECUTION_TRACE, List.of(NODE_VALIDATE_REQUIREMENT));
     }
 
+    private Map<String, Object> explainerAgentNode(CodePilotState state) {
+        Consumer<PipelineEvent> listener = activeListeners.get(state.runId());
+        long start = System.currentTimeMillis();
+        emit(listener, PipelineEvent.of("node_started", NODE_EXPLAINER_AGENT,
+                "Explainer Agent is reading the workspace to answer your question..."));
+        LOG.info("[LangGraph] node={} workspaceId={}", NODE_EXPLAINER_AGENT, state.workspaceId());
+
+        ExplainerResponse response;
+        try (PipelineEventBus.Scope ignored = PipelineEventBus.bind(listener, NODE_EXPLAINER_AGENT)) {
+            response = explainerAgentService.explain(state.requirement(), state.workspaceId());
+        }
+        long durationMs = System.currentTimeMillis() - start;
+
+        emit(listener, PipelineEvent.of("node_completed", NODE_EXPLAINER_AGENT,
+                response.title(),
+                Map.of(
+                        "durationMs", durationMs,
+                        "status", "READY",
+                        "summary", response.title()
+                )));
+
+        return Map.of(
+                CodePilotState.EXPLAINER_RESPONSE_JSON, objectMapper.writeValueAsString(response),
+                CodePilotState.PIPELINE_STATUS, PipelineStatus.EXPLAINED.name(),
+                CodePilotState.STOP_REASON, "",
+                CodePilotState.EXECUTION_TRACE, List.of(NODE_EXPLAINER_AGENT));
+    }
+
     private String routeAfterRequirementGate(CodePilotState state) {
-        return state.gateAllowed() ? "allow" : "reject";
+        return state.gateRoute();
     }
 
     private Map<String, Object> pmAgentNode(CodePilotState state) {

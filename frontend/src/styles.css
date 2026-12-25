@@ -1785,3 +1785,35 @@ select {
   background: rgba(86, 156, 214, 0.16);
   color: #9cdcfe;
 }
+
+/* Explainer Agent Card */
+.status-pill.info {
+  background: rgba(86, 156, 214, 0.18);
+  color: #9cdcfe;
+  border: 1px solid rgba(86, 156, 214, 0.4);
+}
+
+.explainer-card {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 6px;
+  background: rgba(86, 156, 214, 0.08);
+  border: 1px solid rgba(86, 156, 214, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.explainer-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #9cdcfe;
+}
+
+.explainer-answer {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

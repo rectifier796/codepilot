@@ -20,6 +20,7 @@ import com.codepilot.model.DeveloperResponse;
 import com.codepilot.model.DeveloperResponse.GeneratedFile;
 import com.codepilot.model.DeveloperResponse.VerificationReport;
 import com.codepilot.model.DeveloperStatus;
+import com.codepilot.model.ExplainerResponse;
 import com.codepilot.model.PipelineResponse;
 import com.codepilot.model.PipelineStatus;
 import com.codepilot.model.PmResponse;
@@ -35,6 +36,7 @@ import com.codepilot.model.TesterResponse.FailureReport;
 import com.codepilot.model.TesterResponse.TestCaseSpec;
 import com.codepilot.model.TesterStatus;
 import com.codepilot.service.DeveloperAgentService;
+import com.codepilot.service.ExplainerAgentService;
 import com.codepilot.service.PmAgentService;
 import com.codepilot.service.PrManagementService;
 import com.codepilot.service.RequirementGateService;
@@ -52,6 +54,7 @@ class CodePilotPipelineServiceTest {
 
     private WorkspaceService workspaceService;
     private RequirementGateService requirementGateService;
+    private ExplainerAgentService explainerAgentService;
     private PmAgentService pmAgentService;
     private TechArchitectService techArchitectService;
     private DeveloperAgentService developerAgentService;
@@ -63,6 +66,7 @@ class CodePilotPipelineServiceTest {
     void setUp() {
         workspaceService = mock(WorkspaceService.class);
         requirementGateService = mock(RequirementGateService.class);
+        explainerAgentService = mock(ExplainerAgentService.class);
         pmAgentService = mock(PmAgentService.class);
         techArchitectService = mock(TechArchitectService.class);
         developerAgentService = mock(DeveloperAgentService.class);
@@ -79,6 +83,7 @@ class CodePilotPipelineServiceTest {
         pipelineService = new CodePilotPipelineService(
                 workspaceService,
                 requirementGateService,
+                explainerAgentService,
                 pmAgentService,
                 techArchitectService,
                 developerAgentService,
@@ -368,11 +373,32 @@ class CodePilotPipelineServiceTest {
     }
 
     @Test
+    void routesProjectQuestionDirectlyToExplainerAgentWithoutRunningSdlc() {
+        when(requirementGateService.evaluate("demo-repo", "Explain how AddController works"))
+                .thenReturn(RequirementGateResult.explain("User wants an explanation of the workspace codebase."));
+        ExplainerResponse explanation = new ExplainerResponse(
+                "AddController",
+                "Handles POST /api/add and calls AddService.",
+                List.of("src/main/java/com/codepilot/AddController.java"),
+                List.of());
+        when(explainerAgentService.explain("Explain how AddController works", "demo-repo"))
+                .thenReturn(explanation);
+
+        PipelineResponse result = pipelineService.run("demo-repo", "Explain how AddController works", 1);
+
+        assertThat(result.pipelineStatus()).isEqualTo(PipelineStatus.EXPLAINED);
+        assertThat(result.explainerResponse()).isEqualTo(explanation);
+        assertThat(result.executionTrace()).containsExactly("validate_workspace", "validate_requirement", "explainer_agent");
+        verifyNoInteractions(pmAgentService, techArchitectService, developerAgentService, testerAgentService, prManagementService);
+    }
+
+    @Test
     void exposesMermaidGraphRepresentationWithAllNodes() {
         String mermaid = pipelineService.getGraphDiagram();
         assertThat(mermaid)
                 .contains("validate_workspace")
                 .contains("validate_requirement")
+                .contains("explainer_agent")
                 .contains("pm_agent")
                 .contains("architect_agent")
                 .contains("developer_agent")

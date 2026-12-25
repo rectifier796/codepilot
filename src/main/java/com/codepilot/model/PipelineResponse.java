@@ -18,8 +18,42 @@ public record PipelineResponse(
         String stopReason,
         String clarificationSource,
         List<String> clarificationQuestions,
-        List<String> executionTrace
+        List<String> executionTrace,
+        ExplainerResponse explainerResponse
 ) {
+    public PipelineResponse(
+            String runId,
+            PipelineStatus pipelineStatus,
+            String workspaceId,
+            PmResponse pmResponse,
+            ArchitectResponse architectResponse,
+            DeveloperResponse developerResponse,
+            TesterResponse testerResponse,
+            PrResult prResult,
+            int fixAttempts,
+            String stopReason,
+            String clarificationSource,
+            List<String> clarificationQuestions,
+            List<String> executionTrace
+    ) {
+        this(
+                runId,
+                pipelineStatus,
+                workspaceId,
+                pmResponse,
+                architectResponse,
+                developerResponse,
+                testerResponse,
+                prResult,
+                fixAttempts,
+                stopReason,
+                clarificationSource,
+                clarificationQuestions,
+                executionTrace,
+                null
+        );
+    }
+
     public PipelineResponse(
             PipelineStatus pipelineStatus,
             String workspaceId,
@@ -43,7 +77,8 @@ public record PipelineResponse(
                 stopReason,
                 null,
                 List.of(),
-                executionTrace
+                executionTrace,
+                null
         );
     }
 
@@ -72,7 +107,8 @@ public record PipelineResponse(
                 stopReason,
                 null,
                 List.of(),
-                executionTrace
+                executionTrace,
+                null
         );
     }
 }

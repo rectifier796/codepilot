@@ -5,6 +5,7 @@ package com.codepilot.model;
  */
 public enum PipelineStatus {
     COMPLETED,
+    EXPLAINED,
     NEEDS_CLARIFICATION,
     REJECTED,
     BLOCKED,

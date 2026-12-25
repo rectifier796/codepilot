@@ -14,8 +14,16 @@ public record RequirementGateResult(
         return verdict == Verdict.VALID_REQUIREMENT || verdict == Verdict.NEEDS_CLARIFICATION;
     }
 
+    public boolean isExplanation() {
+        return verdict == Verdict.PROJECT_QUESTION;
+    }
+
     public static RequirementGateResult allow(Category category, String reason) {
         return new RequirementGateResult(Verdict.VALID_REQUIREMENT, category, 1.0, reason, "");
+    }
+
+    public static RequirementGateResult explain(String reason) {
+        return new RequirementGateResult(Verdict.PROJECT_QUESTION, Category.CODEBASE_EXPLANATION, 1.0, reason, "");
     }
 
     public static RequirementGateResult reject(Verdict verdict, Category category, String reason, String suggestion) {
@@ -25,6 +33,7 @@ public record RequirementGateResult(
     public enum Verdict {
         VALID_REQUIREMENT,
         NEEDS_CLARIFICATION,
+        PROJECT_QUESTION,
         OFF_TOPIC,
         UNSAFE
     }
@@ -35,6 +44,7 @@ public record RequirementGateResult(
         REFACTOR,
         TEST,
         DOCS,
+        CODEBASE_EXPLANATION,
         GENERAL_QA,
         CHITCHAT,
         PROMPT_INJECTION,

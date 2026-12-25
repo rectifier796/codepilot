@@ -41,6 +41,7 @@ function createInitialSteps() {
 
 function statusClass(status) {
   if (status === 'COMPLETED') return 'ok';
+  if (status === 'EXPLAINED') return 'info';
   if (status === 'NEEDS_CLARIFICATION') return 'warn';
   return 'err';
 }
@@ -197,6 +198,42 @@ function LiveRunCard({ msg, now, onOpenFile }) {
 
       {msg.errorText && <div className="stop-reason error">{msg.errorText}</div>}
 
+      {res?.explainerResponse && (
+        <div className="explainer-card">
+          <div className="explainer-title">{res.explainerResponse.title}</div>
+          <div className="explainer-answer">{res.explainerResponse.answer}</div>
+          {res.explainerResponse.keyFiles?.length > 0 && (
+            <div className="section-block">
+              <div className="section-title">Key Files ({res.explainerResponse.keyFiles.length})</div>
+              <div className="touched-files">
+                {res.explainerResponse.keyFiles.map((filePath) => (
+                  <button
+                    key={filePath}
+                    type="button"
+                    className="touched-file-btn"
+                    onClick={() => onOpenFile(filePath)}
+                    title={`Open ${filePath}`}
+                  >
+                    <FileCode2 size={12} />
+                    <span>{filePath}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {res.explainerResponse.followUpQuestions?.length > 0 && (
+            <div className="section-block">
+              <div className="section-title">Follow-up ideas</div>
+              <ul className="clarify-list">
+                {res.explainerResponse.followUpQuestions.map((q, idx) => (
+                  <li key={idx}>{q}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
       {uniquePaths.length > 0 && (
         <div className="section-block">
           <div className="section-title">Modified &amp; Test Files ({uniquePaths.length})</div>
@@ -342,17 +379,35 @@ export default function CopilotPanel({ workspaceId, onPipelineComplete, onFileCh
     }
 
     if (type === 'node_started') {
-      updateRunMessage(runMsgId, (m) => ({
-        ...m,
-        liveLabel: node === 'developer_agent' && data.retry
-          ? `RETRY #${data.attempt}`
-          : node.replace(/_/g, ' ').toUpperCase(),
-        steps: m.steps.map((s) =>
-          s.id === node
-            ? { ...s, status: 'running', message: event.message || '' }
-            : s
-        ),
-      }));
+      updateRunMessage(runMsgId, (m) => {
+        const hasStep = m.steps.some((s) => s.id === node);
+        const nextSteps = hasStep
+          ? m.steps
+          : [
+              ...m.steps.slice(0, 2),
+              {
+                id: node,
+                label: node === 'explainer_agent' ? 'Explainer Agent' : node.replace(/_/g, ' '),
+                status: 'pending',
+                message: '',
+                durationMs: null,
+                summary: '',
+                clarificationQuestions: [],
+                tools: [],
+              },
+            ];
+        return {
+          ...m,
+          liveLabel: node === 'developer_agent' && data.retry
+            ? `RETRY #${data.attempt}`
+            : node.replace(/_/g, ' ').toUpperCase(),
+          steps: nextSteps.map((s) =>
+            s.id === node
+              ? { ...s, status: 'running', message: event.message || '' }
+              : s
+          ),
+        };
+      });
       return;
     }
 
