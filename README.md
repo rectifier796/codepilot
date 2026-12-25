@@ -8,6 +8,7 @@ It pairs a **Spring Boot 4 / Java 21 / Spring AI / LangGraph4j** backend with a 
 
 ## Table of Contents
 
+- [Screenshots](#screenshots)
 - [Key Features](#key-features)
 - [Architecture & Pipeline](#architecture--pipeline)
 - [Agent Tool Isolation](#agent-tool-isolation)
@@ -24,6 +25,22 @@ It pairs a **Spring Boot 4 / Java 21 / Spring AI / LangGraph4j** backend with a 
 - [Security Model](#security-model)
 - [Testing & Building](#testing--building)
 - [Troubleshooting](#troubleshooting)
+
+---
+
+## Screenshots
+
+### 1. Connect with GitHub
+![CodePilot Connect with GitHub screen](img/image0.png)
+
+### 2. Create & Manage Workspaces
+![CodePilot Workspaces page](img/image1.png)
+
+### 3. VS Code–Style IDE with Live SSE Pipeline
+![CodePilot IDE running PM Agent over live SSE](img/image2.png)
+
+### 4. Independent Tester & Coverage Agent with Live Tool Calls
+![CodePilot IDE showing Tester Agent tool calls and newly generated files](img/image3.png)
 
 ---
 
