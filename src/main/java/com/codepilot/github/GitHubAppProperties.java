@@ -1,6 +1,7 @@
 package com.codepilot.github;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
  * Configuration properties for GitHub App authentication and repository automation.
@@ -16,11 +17,29 @@ public record GitHubAppProperties(
         String privateKeyPath,
         String oauthClientId,
         String oauthClientSecret,
+        String deviceClientId,
         String apiBaseUrl,
         String baseBranch,
         String frontendRedirectUrl,
         String stateFilePath
 ) {
+    public GitHubAppProperties(
+            boolean enabled,
+            String appId,
+            String appSlug,
+            String privateKey,
+            String privateKeyPath,
+            String oauthClientId,
+            String oauthClientSecret,
+            String apiBaseUrl,
+            String baseBranch,
+            String frontendRedirectUrl,
+            String stateFilePath) {
+        this(enabled, appId, appSlug, privateKey, privateKeyPath, oauthClientId, oauthClientSecret,
+                "", apiBaseUrl, baseBranch, frontendRedirectUrl, stateFilePath);
+    }
+
+    @ConstructorBinding
     public GitHubAppProperties {
         appId = normalize(appId);
         appSlug = normalize(appSlug);
@@ -28,6 +47,7 @@ public record GitHubAppProperties(
         privateKeyPath = normalize(privateKeyPath);
         oauthClientId = normalize(oauthClientId);
         oauthClientSecret = normalize(oauthClientSecret);
+        deviceClientId = normalize(deviceClientId);
         apiBaseUrl = (apiBaseUrl == null || apiBaseUrl.isBlank())
                 ? "https://api.github.com" : apiBaseUrl.trim().replaceAll("/+$", "");
         baseBranch = normalize(baseBranch);
@@ -43,6 +63,17 @@ public record GitHubAppProperties(
 
     public boolean isOAuthConfigured() {
         return !oauthClientId.isEmpty() && !oauthClientSecret.isEmpty();
+    }
+
+    public String effectiveDeviceClientId() {
+        if (!deviceClientId.isEmpty()) {
+            return deviceClientId;
+        }
+        return oauthClientId;
+    }
+
+    public boolean isDeviceFlowConfigured() {
+        return !effectiveDeviceClientId().isEmpty();
     }
 
     private static String normalize(String value) {

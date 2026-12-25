@@ -145,72 +145,48 @@ git clone https://github.com/rectifier796/codepilot.git
 cd codepilot
 ```
 
-### 2. Create & Configure a GitHub App
+### 2. Add Your OpenAI Key Locally
 
-> **Important:** Create a **GitHub App** under **Settings → Developer settings → GitHub Apps**, **not** a standalone OAuth App. Standalone OAuth Apps (`Ov23li...`) cannot call `/user/installations`.
-
-Use these settings when creating the app:
-
-- **GitHub App name:** e.g. `CodePilot Local` *(unique name — determines your App Slug)*
-- **Homepage URL:** `http://localhost:5173`
-- **Redirect URI:** `http://localhost:8080/api/v1/github/callback`
-- **Allow wildcard matching:** Unchecked
-- **Expire user authorization tokens:** Checked
-- **Request user authorization (OAuth) during installation:** **Checked**
-- **Enable Device Flow:** Unchecked
-- **Redirect on update:** Checked
-- **Webhook → Active:** Unchecked
-- **Repository permissions:**
-  - **Contents:** `Read and write`
-  - **Pull requests:** `Read and write`
-  - **Metadata:** `Read-only` *(auto-selected)*
-  - Leave all other repository, organization, account, and enterprise permissions as `No access`.
-- **Where can this GitHub App be installed?**
-  - `Only on this account` for personal testing, or `Any account` to allow other users/orgs to connect.
-
-After clicking **Create GitHub App**:
-
-1. Copy the **App ID** (numeric ID at the top of the **General** page).
-2. Copy the **App Slug** from the app URL (`https://github.com/apps/<slug>`).
-3. Copy the **Client ID** *(starts with `Iv...`)* and click **Generate a new client secret** to get the **Client Secret**.
-4. Scroll to **Private keys**, click **Generate a private key** (downloads a `.pem` file), and store it **outside** the repository folder (e.g. `C:/github/codepilot.private-key.pem` or `~/.secrets/codepilot.private-key.pem`).
-5. Click **Install App** in the left sidebar to install it on your account and choose which repositories CodePilot may access.
-
-### 3. Add Your Credentials Locally
-
-Create **`src/main/resources/application-local.properties`** (this file is already gitignored):
+Create **`src/main/resources/application-local.properties`** (already gitignored):
 
 ```properties
-# OpenAI (Spring AI)
 spring.ai.openai.api-key=YOUR_OPENAI_API_KEY
 spring.ai.openai.responses.model=gpt-5.4
-
-# GitHub App (use forward slashes / for Windows file paths)
-codepilot.github.app-id=YOUR_GITHUB_APP_ID
-codepilot.github.app-slug=YOUR_GITHUB_APP_SLUG
-codepilot.github.private-key-path=C:/path/to/your-app.private-key.pem
-codepilot.github.oauth-client-id=YOUR_GITHUB_APP_CLIENT_ID
-codepilot.github.oauth-client-secret=YOUR_GITHUB_APP_CLIENT_SECRET
 ```
 
-Alternatively, you can supply the same settings as environment variables:
+**That's it — no GitHub token, client secret, or private key is required.** CodePilot uses **GitHub OAuth Device Flow** with a public client ID (`Ov23liP0Pv2VZwpTcTiQ`) out of the box (the same zero-secret login model as `gh auth login` and VS Code).
+
+<details>
+<summary><strong>Optional / Advanced: Use your own GitHub OAuth App or GitHub App</strong></summary>
+
+To override the default public Device Flow client ID, set `GITHUB_DEVICE_CLIENT_ID` (or `codepilot.github.device-client-id`) to your own OAuth App/GitHub App client ID with **Enable Device Flow** checked on GitHub.
+
+For shared team servers that prefer a full **GitHub App** (`RS256` JWT + 1-hour installation access tokens), configure:
+
+| Environment Variable | Property | Default |
+| --- | --- | --- |
+| `GITHUB_APP_ID` | `codepilot.github.app-id` | *(optional)* |
+| `GITHUB_APP_SLUG` | `codepilot.github.app-slug` | *(optional)* |
+| `GITHUB_APP_PRIVATE_KEY_PATH` | `codepilot.github.private-key-path` | *(or `GITHUB_APP_PRIVATE_KEY`)* |
+| `GITHUB_APP_CLIENT_ID` | `codepilot.github.oauth-client-id` | *(optional)* |
+| `GITHUB_APP_CLIENT_SECRET` | `codepilot.github.oauth-client-secret` | *(optional)* |
+
+Required GitHub App permissions: **Contents** (`Read and write`), **Pull requests** (`Read and write`), **Metadata** (`Read-only`). Callback URL: `http://localhost:8080/api/v1/github/callback`.
+
+</details>
+
+Other optional settings:
 
 | Environment Variable | Property | Default |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | `spring.ai.openai.api-key` | *(required)* |
-| `GITHUB_APP_ID` | `codepilot.github.app-id` | *(required for GitHub)* |
-| `GITHUB_APP_SLUG` | `codepilot.github.app-slug` | *(required for install redirect)* |
-| `GITHUB_APP_PRIVATE_KEY_PATH` | `codepilot.github.private-key-path` | *(or use `GITHUB_APP_PRIVATE_KEY`)* |
-| `GITHUB_APP_PRIVATE_KEY` | `codepilot.github.private-key` | Inline PEM (supports `\n`) |
-| `GITHUB_APP_CLIENT_ID` | `codepilot.github.oauth-client-id` | *(required for OAuth login)* |
-| `GITHUB_APP_CLIENT_SECRET` | `codepilot.github.oauth-client-secret` | *(required for OAuth login)* |
 | `CODEPILOT_WORKSPACE_DIR` | `codepilot.workspace.root-dir` | `workspace` |
 | `CODEPILOT_PR_ENABLED` | `codepilot.github.enabled` | `true` |
 | `CODEPILOT_PR_BASE_BRANCH` | `codepilot.github.base-branch` | auto-detected (`main`) |
 | `CODEPILOT_FRONTEND_URL` | `codepilot.github.frontend-redirect-url` | `http://localhost:5173` |
 | `CODEPILOT_GITHUB_STATE_FILE` | `codepilot.github.state-file-path` | `data/github-app-state.json` |
 
-### 4. Start the Backend
+### 3. Start the Backend
 
 On **Windows (PowerShell)**:
 
@@ -226,7 +202,7 @@ On **macOS / Linux**:
 
 The Spring Boot API starts on **`http://localhost:8080`**.
 
-### 5. Start the Frontend
+### 4. Start the Frontend
 
 Open a second terminal:
 

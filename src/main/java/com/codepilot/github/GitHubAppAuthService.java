@@ -80,6 +80,7 @@ public class GitHubAppAuthService {
                     properties.enabled(),
                     properties.isAppConfigured(),
                     properties.isOAuthConfigured(),
+                    properties.isDeviceFlowConfigured(),
                     properties.appSlug(),
                     false,
                     null,
@@ -92,6 +93,7 @@ public class GitHubAppAuthService {
                 properties.enabled(),
                 properties.isAppConfigured(),
                 properties.isOAuthConfigured(),
+                properties.isDeviceFlowConfigured(),
                 properties.appSlug(),
                 true,
                 conn.githubLogin(),
@@ -290,6 +292,11 @@ public class GitHubAppAuthService {
 
     public List<WorkspaceBindingEntry> listUserWorkspaceBindings(String userId) {
         requireConnectedUser(userId);
+        return listWorkspaceBindingsUnchecked(userId);
+    }
+
+    public List<WorkspaceBindingEntry> listWorkspaceBindingsUnchecked(String userId) {
+        requireUserId(userId);
         List<WorkspaceBindingEntry> entries = new ArrayList<>();
         store.listWorkspaceBindingsForUser(userId).forEach((name, binding) ->
                 entries.add(new WorkspaceBindingEntry(name, binding)));
@@ -305,6 +312,16 @@ public class GitHubAppAuthService {
         String ownerLogin = store.getUserConnection(userId)
                 .map(UserConnection::githubLogin)
                 .orElse(null);
+        recordWorkspaceBinding(workspaceId, userId, installationId, repoFullName, defaultBranch, ownerLogin);
+    }
+
+    public void recordWorkspaceBinding(
+            String workspaceId,
+            String userId,
+            long installationId,
+            String repoFullName,
+            String defaultBranch,
+            String ownerLogin) {
         store.saveWorkspaceBinding(
                 workspaceId,
                 new WorkspaceBinding(
@@ -506,11 +523,24 @@ public class GitHubAppAuthService {
             boolean enabled,
             boolean appConfigured,
             boolean oauthConfigured,
+            boolean deviceFlowConfigured,
             String appSlug,
             boolean connected,
             String githubLogin,
             int installationsCount,
             List<String> selectedRepositories) {
+        public GitHubStatusResponse(
+                boolean enabled,
+                boolean appConfigured,
+                boolean oauthConfigured,
+                String appSlug,
+                boolean connected,
+                String githubLogin,
+                int installationsCount,
+                List<String> selectedRepositories) {
+            this(enabled, appConfigured, oauthConfigured, false, appSlug,
+                    connected, githubLogin, installationsCount, selectedRepositories);
+        }
     }
 
     public record RepositorySummary(

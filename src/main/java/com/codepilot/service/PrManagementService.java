@@ -5,6 +5,8 @@ import com.codepilot.exception.GitHubAuthorizationException;
 import com.codepilot.github.GitHubAppAuthService;
 import com.codepilot.github.GitHubAppAuthService.AuthorizationGrant;
 import com.codepilot.github.GitHubAppProperties;
+import com.codepilot.github.GitHubDeviceFlowService;
+import com.codepilot.github.GitHubInstallationStore.WorkspaceBinding;
 import com.codepilot.github.GitHubInstallationTokenService;
 import com.codepilot.model.ArchitectResponse;
 import com.codepilot.model.DeveloperResponse;
@@ -63,6 +65,7 @@ public class PrManagementService {
     private final GitHubAppProperties properties;
     private final GitHubAppAuthService authService;
     private final GitHubInstallationTokenService tokenService;
+    private final GitHubDeviceFlowService deviceFlowService;
     private final GitRunner gitRunner;
     private final GitHubPrClient gitHubPrClient;
 
@@ -72,13 +75,15 @@ public class PrManagementService {
             ChatClient.Builder chatClientBuilder,
             GitHubAppProperties properties,
             GitHubAppAuthService authService,
-            GitHubInstallationTokenService tokenService) {
+            GitHubInstallationTokenService tokenService,
+            GitHubDeviceFlowService deviceFlowService) {
         this(
                 workspaceService,
                 chatClientBuilder.build(),
                 properties,
                 authService,
                 tokenService,
+                deviceFlowService,
                 PrManagementService::executeGit,
                 defaultGitHubClient(properties.apiBaseUrl()));
     }
@@ -91,11 +96,24 @@ public class PrManagementService {
             GitHubInstallationTokenService tokenService,
             GitRunner gitRunner,
             GitHubPrClient gitHubPrClient) {
+        this(workspaceService, chatClient, properties, authService, tokenService, null, gitRunner, gitHubPrClient);
+    }
+
+    PrManagementService(
+            WorkspaceService workspaceService,
+            ChatClient chatClient,
+            GitHubAppProperties properties,
+            GitHubAppAuthService authService,
+            GitHubInstallationTokenService tokenService,
+            GitHubDeviceFlowService deviceFlowService,
+            GitRunner gitRunner,
+            GitHubPrClient gitHubPrClient) {
         this.workspaceService = workspaceService;
         this.chatClient = chatClient;
         this.properties = properties;
         this.authService = authService;
         this.tokenService = tokenService;
+        this.deviceFlowService = deviceFlowService;
         this.gitRunner = gitRunner;
         this.gitHubPrClient = gitHubPrClient;
     }
@@ -132,23 +150,42 @@ public class PrManagementService {
         if (!properties.enabled()) {
             return PrResult.skipped("PR creation is disabled (codepilot.github.enabled=false).");
         }
-        if (!properties.isAppConfigured()) {
+
+        WorkspaceBinding binding = authService.getWorkspaceBinding(workspaceId).orElse(null);
+        if (binding == null) {
             return PrResult.skipped(
-                    "GitHub App is not configured. Connect via GitHub App settings to enable automated Pull Requests.");
+                    "Workspace is not linked to a GitHub repository. Clone it from your GitHub dropdown to enable PR creation.");
         }
 
-        if (authService.getWorkspaceBinding(workspaceId).isEmpty()) {
-            return PrResult.skipped(
-                    "Workspace is not linked to a GitHub App repository. Clone it from a selected repository to enable PR creation.");
-        }
+        boolean useDeviceFlow = binding.installationId() == 0L
+                && binding.repoFullName() != null && !binding.repoFullName().isBlank()
+                && deviceFlowService != null;
 
         AuthorizationGrant grant;
-        try {
-            grant = authService.authorizeWorkspaceForPr(workspaceId, requestingUserId);
-        } catch (GitHubAuthorizationException ex) {
-            return PrResult.failed(null, null, null, ex.getMessage());
-        } catch (GitHubAppException ex) {
-            return PrResult.failed(null, null, null, ex.getMessage());
+        if (useDeviceFlow) {
+            if (requestingUserId != null && !requestingUserId.isBlank()
+                    && !requestingUserId.equals(binding.userId())) {
+                return PrResult.failed(null, null, null,
+                        "You are not authorized to push changes or open a Pull Request for this workspace.");
+            }
+            if (deviceFlowService.getUserToken(binding.userId()).isEmpty()) {
+                return PrResult.skipped(
+                        "GitHub session expired. Reconnect with GitHub to create a Pull Request.");
+            }
+            grant = new AuthorizationGrant(
+                    binding.userId(), 0L, binding.repoFullName(),
+                    binding.defaultBranch() != null ? binding.defaultBranch() : "main",
+                    "https://github.com/" + binding.repoFullName() + ".git");
+        } else {
+            if (!properties.isAppConfigured()) {
+                return PrResult.skipped(
+                        "GitHub App is not configured. Connect with GitHub to enable automated Pull Requests.");
+            }
+            try {
+                grant = authService.authorizeWorkspaceForPr(workspaceId, requestingUserId);
+            } catch (GitHubAuthorizationException | GitHubAppException ex) {
+                return PrResult.failed(null, null, null, ex.getMessage());
+            }
         }
 
         Path workspaceDir = workspaceService.resolveWorkspace(workspaceId);
@@ -225,15 +262,23 @@ public class PrManagementService {
                     "Refusing to push directly to protected branch: " + featureBranch);
         }
 
-        // Mint a short-lived installation token right before push and PR creation.
-        String installationToken;
-        try {
-            installationToken = tokenService.getInstallationToken(grant.installationId());
-        } catch (GitHubAppException ex) {
-            return PrResult.failed(featureBranch, baseBranch, commitSha, ex.getMessage());
+        // Obtain a short-lived token right before push and PR creation (in-memory only).
+        String accessToken;
+        if (useDeviceFlow) {
+            accessToken = deviceFlowService.getUserToken(grant.userId()).orElse(null);
+            if (accessToken == null || accessToken.isBlank()) {
+                return PrResult.failed(featureBranch, baseBranch, commitSha,
+                        "GitHub session expired. Reconnect with GitHub to push and open a Pull Request.");
+            }
+        } else {
+            try {
+                accessToken = tokenService.getInstallationToken(grant.installationId());
+            } catch (GitHubAppException ex) {
+                return PrResult.failed(featureBranch, baseBranch, commitSha, ex.getMessage());
+            }
         }
         String basicCredential = Base64.getEncoder()
-                .encodeToString(("x-access-token:" + installationToken).getBytes(StandardCharsets.UTF_8));
+                .encodeToString(("x-access-token:" + accessToken).getBytes(StandardCharsets.UTF_8));
 
         List<String> pushCommand = buildAuthenticatedPushCommand(
                 remoteResult.output().trim(), featureBranch, basicCredential);
@@ -241,7 +286,7 @@ public class PrManagementService {
         if (pushResult.exitCode() != 0) {
             return PrResult.failed(featureBranch, baseBranch, commitSha,
                     "Failed to push feature branch '" + featureBranch + "': "
-                            + sanitize(pushResult.output(), installationToken, basicCredential));
+                            + sanitize(pushResult.output(), accessToken, basicCredential));
         }
 
         try {
@@ -252,7 +297,7 @@ public class PrManagementService {
                     draft.description(),
                     featureBranch,
                     baseBranch,
-                    installationToken);
+                    accessToken);
             LOG.info("Created GitHub PR #{} ({}) for branch {}", prResponse.number(), prResponse.htmlUrl(), featureBranch);
             return new PrResult(
                     true,
@@ -268,7 +313,7 @@ public class PrManagementService {
         } catch (RuntimeException ex) {
             return PrResult.failed(featureBranch, baseBranch, commitSha,
                     "Branch pushed, but GitHub PR creation failed: "
-                            + sanitize(ex.getMessage(), installationToken, basicCredential));
+                            + sanitize(ex.getMessage(), accessToken, basicCredential));
         }
     }
 

@@ -87,7 +87,7 @@ export default function App() {
   }
 
   if (!authStatus?.connected) {
-    return <LoginPage status={authStatus} initialError={authError} />;
+    return <LoginPage status={authStatus} initialError={authError} onConnected={refreshAuth} />;
   }
 
   if (activeWorkspace) {

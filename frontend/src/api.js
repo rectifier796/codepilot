@@ -41,6 +41,14 @@ export function startGitHubConnect() {
   return request(`${API_BASE}/github/connect`);
 }
 
+export function startGitHubDeviceLogin() {
+  return request(`${API_BASE}/github/device/start`, { method: 'POST' });
+}
+
+export function pollGitHubDeviceLogin() {
+  return request(`${API_BASE}/github/device/poll`, { method: 'POST' });
+}
+
 export function disconnectGitHub() {
   return request(`${API_BASE}/github/connection`, { method: 'DELETE' });
 }

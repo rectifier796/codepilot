@@ -88,7 +88,7 @@ export default function WorkspacesPage({
     }
   };
 
-  const manageReposUrl = authStatus?.appSlug
+  const manageReposUrl = !authStatus?.deviceFlowConfigured && authStatus?.appSlug
     ? `https://github.com/apps/${encodeURIComponent(authStatus.appSlug)}/installations/new`
     : null;
 

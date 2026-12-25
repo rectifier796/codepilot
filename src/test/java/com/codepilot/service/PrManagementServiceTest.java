@@ -10,6 +10,7 @@ import com.codepilot.exception.GitHubAuthorizationException;
 import com.codepilot.github.GitHubAppAuthService;
 import com.codepilot.github.GitHubAppAuthService.AuthorizationGrant;
 import com.codepilot.github.GitHubAppProperties;
+import com.codepilot.github.GitHubDeviceFlowService;
 import com.codepilot.github.GitHubInstallationStore.WorkspaceBinding;
 import com.codepilot.github.GitHubInstallationTokenService;
 import com.codepilot.model.ArchitectResponse;
@@ -259,6 +260,51 @@ class PrManagementServiceTest {
         assertThat(PrManagementService.parseGitHubRepo("git@github.com:acme/repo.git"))
                 .isEqualTo(new RepoSlug("acme", "repo"));
         assertThat(PrManagementService.parseGitHubRepo("https://gitlab.com/acme/repo.git")).isNull();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void createsPrUsingInMemoryDeviceFlowTokenWithoutAppPrivateKey() {
+        GitHubAppProperties deviceOnlyProps = new GitHubAppProperties(
+                true, "", "", "", "", "", "", "Iv23li_public",
+                "https://api.github.com", "main", "http://localhost:5173", "data/state.json");
+        GitHubDeviceFlowService deviceFlowService = mock(GitHubDeviceFlowService.class);
+        when(authService.getWorkspaceBinding("device-ws"))
+                .thenReturn(Optional.of(new WorkspaceBinding("user-d", 0L, "acme/device-repo", "main",
+                        "2026-06-01T00:00:00Z", "alice")));
+        when(deviceFlowService.getUserToken("user-d")).thenReturn(Optional.of("ghu_device_tok"));
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(any(String.class))).thenReturn(requestSpec);
+        when(requestSpec.user(any(Consumer.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.entity(PrDraft.class))
+                .thenReturn(new PrDraft("feat: device flow PR", "## Summary\nDone."));
+
+        PrManagementService service = new PrManagementService(
+                workspaceService, chatClient, deviceOnlyProps, authService, tokenService, deviceFlowService,
+                (dir, cmd) -> {
+                    if (cmd.contains("get-url")) {
+                        return new GitCommandResult(0, "https://github.com/acme/device-repo.git");
+                    }
+                    if (cmd.contains("--porcelain")) {
+                        return new GitCommandResult(0, "M App.java");
+                    }
+                    if (cmd.contains("rev-parse") && cmd.contains("HEAD")) {
+                        return new GitCommandResult(0, "deadbeef");
+                    }
+                    return new GitCommandResult(0, "ok");
+                },
+                (owner, repo, title, body, head, base, token) -> {
+                    assertThat(token).isEqualTo("ghu_device_tok");
+                    return new GitHubPrResponse(7, "https://github.com/acme/device-repo/pull/7");
+                });
+        when(workspaceService.resolveWorkspace("device-ws")).thenReturn(tempRepoDir);
+
+        PrResult result = service.createPullRequest("device-ws", readyPm(), readyArch(), readyDev(), passedTester());
+        assertThat(result.created()).isTrue();
+        assertThat(result.prNumber()).isEqualTo(7);
+        assertThat(result.branchName()).startsWith("codepilot/");
     }
 
     private static PmResponse readyPm() {

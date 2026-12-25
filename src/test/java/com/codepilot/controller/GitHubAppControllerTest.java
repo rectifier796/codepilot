@@ -20,6 +20,9 @@ import com.codepilot.github.GitHubAppAuthService.RepositorySummary;
 import com.codepilot.github.GitHubAppAuthService.WorkspaceBindingEntry;
 import com.codepilot.github.GitHubInstallationStore.WorkspaceBinding;
 import com.codepilot.github.GitHubAppProperties;
+import com.codepilot.github.GitHubDeviceFlowService;
+import com.codepilot.github.GitHubDeviceFlowService.DevicePollResponse;
+import com.codepilot.github.GitHubDeviceFlowService.DeviceStartResponse;
 import com.codepilot.github.GitHubInstallationTokenService;
 import com.codepilot.model.WorkspaceResponse;
 import com.codepilot.service.WorkspaceService;
@@ -42,6 +45,9 @@ class GitHubAppControllerTest {
 
     @MockitoBean
     private GitHubInstallationTokenService tokenService;
+
+    @MockitoBean
+    private GitHubDeviceFlowService deviceFlowService;
 
     @MockitoBean
     private GitHubAppProperties properties;
@@ -170,5 +176,26 @@ class GitHubAppControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].name").value("my-demo"))
                 .andExpect(jsonPath("$[0].repoFullName").value("alice/demo"));
+    }
+
+    @Test
+    void startsAndPollsDeviceFlowWithoutExposingTokens() throws Exception {
+        when(deviceFlowService.startLogin("user-1"))
+                .thenReturn(new DeviceStartResponse("ABCD-1234", "https://github.com/login/device", 900, 5));
+
+        mockMvc.perform(post("/api/v1/github/device/start").header("X-CodePilot-User", "user-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userCode").value("ABCD-1234"))
+                .andExpect(jsonPath("$.verificationUri").value("https://github.com/login/device"))
+                .andExpect(jsonPath("$.deviceCode").doesNotExist());
+
+        when(deviceFlowService.pollLogin("user-1"))
+                .thenReturn(new DevicePollResponse("CONNECTED", "alice", 0, "Connected as @alice."));
+
+        mockMvc.perform(post("/api/v1/github/device/poll").header("X-CodePilot-User", "user-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONNECTED"))
+                .andExpect(jsonPath("$.githubLogin").value("alice"))
+                .andExpect(jsonPath("$.token").doesNotExist());
     }
 }

@@ -8,6 +8,9 @@ import com.codepilot.github.GitHubAppAuthService.GitHubStatusResponse;
 import com.codepilot.github.GitHubAppAuthService.RepositorySummary;
 import com.codepilot.github.GitHubAppAuthService.WorkspaceBindingEntry;
 import com.codepilot.github.GitHubAppProperties;
+import com.codepilot.github.GitHubDeviceFlowService;
+import com.codepilot.github.GitHubDeviceFlowService.DevicePollResponse;
+import com.codepilot.github.GitHubDeviceFlowService.DeviceStartResponse;
 import com.codepilot.github.GitHubInstallationTokenService;
 import com.codepilot.model.WorkspaceResponse;
 import com.codepilot.service.WorkspaceService;
@@ -54,16 +57,19 @@ public class GitHubAppController {
 
     private final GitHubAppAuthService authService;
     private final GitHubInstallationTokenService tokenService;
+    private final GitHubDeviceFlowService deviceFlowService;
     private final GitHubAppProperties properties;
     private final WorkspaceService workspaceService;
 
     public GitHubAppController(
             GitHubAppAuthService authService,
             GitHubInstallationTokenService tokenService,
+            GitHubDeviceFlowService deviceFlowService,
             GitHubAppProperties properties,
             WorkspaceService workspaceService) {
         this.authService = authService;
         this.tokenService = tokenService;
+        this.deviceFlowService = deviceFlowService;
         this.properties = properties;
         this.workspaceService = workspaceService;
     }
@@ -71,7 +77,31 @@ public class GitHubAppController {
     @GetMapping("/status")
     public GitHubStatusResponse status(HttpServletRequest request, HttpServletResponse response) {
         String userId = resolveOrCreateUserId(request, response);
+        if (deviceFlowService.isConnected(userId)) {
+            return new GitHubStatusResponse(
+                    properties.enabled(),
+                    properties.isAppConfigured(),
+                    properties.isOAuthConfigured(),
+                    deviceFlowService.isConfigured(),
+                    properties.appSlug(),
+                    true,
+                    deviceFlowService.getGithubLogin(userId).orElse(null),
+                    1,
+                    List.of());
+        }
         return authService.getStatus(userId);
+    }
+
+    @PostMapping("/device/start")
+    public DeviceStartResponse startDeviceLogin(HttpServletRequest request, HttpServletResponse response) {
+        String userId = resolveOrCreateUserId(request, response);
+        return deviceFlowService.startLogin(userId);
+    }
+
+    @PostMapping("/device/poll")
+    public DevicePollResponse pollDeviceLogin(HttpServletRequest request, HttpServletResponse response) {
+        String userId = resolveOrCreateUserId(request, response);
+        return deviceFlowService.pollLogin(userId);
     }
 
     @GetMapping("/connect")
@@ -116,6 +146,9 @@ public class GitHubAppController {
     @GetMapping("/repositories")
     public List<RepositorySummary> listRepositories(HttpServletRequest request, HttpServletResponse response) {
         String userId = resolveOrCreateUserId(request, response);
+        if (deviceFlowService.isConnected(userId)) {
+            return deviceFlowService.listRepositories(userId);
+        }
         return authService.listRepositories(userId);
     }
 
@@ -134,7 +167,9 @@ public class GitHubAppController {
     public List<UserWorkspaceSummary> listUserWorkspaces(
             HttpServletRequest request, HttpServletResponse response) {
         String userId = resolveOrCreateUserId(request, response);
-        List<WorkspaceBindingEntry> bindings = authService.listUserWorkspaceBindings(userId);
+        List<WorkspaceBindingEntry> bindings = deviceFlowService.isConnected(userId)
+                ? authService.listWorkspaceBindingsUnchecked(userId)
+                : authService.listUserWorkspaceBindings(userId);
         List<UserWorkspaceSummary> result = new ArrayList<>();
         for (WorkspaceBindingEntry entry : bindings) {
             try {
@@ -164,6 +199,24 @@ public class GitHubAppController {
         }
         String workspaceName = body.workspaceName().trim();
         String repoFullName = body.repoFullName() != null ? body.repoFullName().trim() : "";
+
+        if (deviceFlowService.isConnected(userId)) {
+            String ownerLogin = deviceFlowService.getGithubLogin(userId).orElse(null);
+            if (repoFullName.isEmpty()) {
+                WorkspaceResponse created = workspaceService.create(workspaceName, null);
+                authService.recordWorkspaceBinding(created.name(), userId, 0L, null, null, ownerLogin);
+                return ResponseEntity.status(HttpStatus.CREATED)
+                        .body(new UserWorkspaceSummary(created.name(), created.path(), null, false));
+            }
+            RepositorySummary repo = deviceFlowService.requireRepositoryAccess(userId, repoFullName);
+            String token = deviceFlowService.getUserToken(userId)
+                    .orElseThrow(() -> new GitHubAuthorizationException("No active GitHub session."));
+            WorkspaceResponse created = workspaceService.createWithToken(workspaceName, repo.cloneUrl(), token);
+            authService.recordWorkspaceBinding(
+                    created.name(), userId, 0L, repo.fullName(), repo.defaultBranch(), ownerLogin);
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(new UserWorkspaceSummary(created.name(), created.path(), repo.fullName(), true));
+        }
 
         if (repoFullName.isEmpty()) {
             WorkspaceResponse created = workspaceService.create(workspaceName, null);
@@ -210,6 +263,7 @@ public class GitHubAppController {
     @DeleteMapping("/connection")
     public ResponseEntity<Void> disconnect(HttpServletRequest request, HttpServletResponse response) {
         String userId = resolveOrCreateUserId(request, response);
+        deviceFlowService.disconnect(userId);
         authService.disconnect(userId);
         return ResponseEntity.noContent().build();
     }
