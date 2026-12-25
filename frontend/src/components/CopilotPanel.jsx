@@ -16,6 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { resumePipelineStream, streamPipeline } from '../api.js';
+import MarkdownView from './MarkdownView.jsx';
 
 const PIPELINE_STEPS = [
   { id: 'validate_workspace', label: 'Validate Workspace' },
@@ -201,7 +202,7 @@ function LiveRunCard({ msg, now, onOpenFile }) {
       {res?.explainerResponse && (
         <div className="explainer-card">
           <div className="explainer-title">{res.explainerResponse.title}</div>
-          <div className="explainer-answer">{res.explainerResponse.answer}</div>
+          <MarkdownView content={res.explainerResponse.answer} />
           {res.explainerResponse.keyFiles?.length > 0 && (
             <div className="section-block">
               <div className="section-title">Key Files ({res.explainerResponse.keyFiles.length})</div>

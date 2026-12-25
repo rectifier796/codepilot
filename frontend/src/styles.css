@@ -1817,3 +1817,158 @@ select {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Rich Markdown Renderer for Explainer Card */
+.md-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.md-h {
+  font-weight: 600;
+  color: var(--text-bright);
+  margin-top: 4px;
+}
+
+.md-h1 {
+  font-size: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 3px;
+}
+
+.md-h2 {
+  font-size: 13.5px;
+  color: #4ec9b0;
+}
+
+.md-h3,
+.md-h4 {
+  font-size: 12.5px;
+  color: #9cdcfe;
+}
+
+.md-p {
+  margin: 0;
+}
+
+.md-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.md-list li {
+  line-height: 1.5;
+}
+
+.md-inline-code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ce9178;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.md-code-block {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  background: #1a1a1a;
+}
+
+.md-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  background: #252526;
+  border-bottom: 1px solid var(--border);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.md-code-lang {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.md-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-size: 10.5px;
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.md-copy-btn:hover {
+  background: var(--bg-active);
+  color: var(--text-bright);
+}
+
+.md-pre {
+  margin: 0;
+  padding: 9px 10px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #d4d4d4;
+}
+
+.md-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.md-table th,
+.md-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.md-table th {
+  background: #252526;
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.md-table tr:last-child td {
+  border-bottom: none;
+}
+
+.md-quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid #569cd6;
+  background: rgba(86, 156, 214, 0.08);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.md-hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 2px 0;
+}
