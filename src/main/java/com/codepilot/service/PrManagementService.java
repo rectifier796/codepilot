@@ -157,9 +157,12 @@ public class PrManagementService {
                     "Workspace is not linked to a GitHub repository. Clone it from your GitHub dropdown to enable PR creation.");
         }
 
-        boolean useDeviceFlow = binding.installationId() == 0L
-                && binding.repoFullName() != null && !binding.repoFullName().isBlank()
-                && deviceFlowService != null;
+        boolean hasRepo = binding.repoFullName() != null && !binding.repoFullName().isBlank();
+        boolean hasActiveDeviceToken = hasRepo
+                && deviceFlowService != null
+                && deviceFlowService.getUserToken(binding.userId()).isPresent();
+        boolean useDeviceFlow = hasActiveDeviceToken
+                || (hasRepo && binding.installationId() == 0L && deviceFlowService != null);
 
         AuthorizationGrant grant;
         if (useDeviceFlow) {
@@ -179,7 +182,7 @@ public class PrManagementService {
         } else {
             if (!properties.isAppConfigured()) {
                 return PrResult.skipped(
-                        "GitHub App is not configured. Connect with GitHub to enable automated Pull Requests.");
+                        "GitHub session is not active. Disconnect and reconnect with GitHub to enable automated Pull Requests.");
             }
             try {
                 grant = authService.authorizeWorkspaceForPr(workspaceId, requestingUserId);

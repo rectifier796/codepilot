@@ -307,6 +307,51 @@ class PrManagementServiceTest {
         assertThat(result.branchName()).startsWith("codepilot/");
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void usesActiveDeviceFlowTokenEvenForLegacyGitHubAppWorkspaceBinding() {
+        GitHubAppProperties deviceOnlyProps = new GitHubAppProperties(
+                true, "", "", "", "", "", "", "Ov23li_public",
+                "https://api.github.com", "main", "http://localhost:5173", "data/state.json");
+        GitHubDeviceFlowService deviceFlowService = mock(GitHubDeviceFlowService.class);
+        // Workspace originally cloned with a non-zero GitHub App installationId
+        when(authService.getWorkspaceBinding("legacy-ws"))
+                .thenReturn(Optional.of(new WorkspaceBinding("user-d", 197432233L, "acme/legacy-repo", "main",
+                        "2026-06-01T00:00:00Z", "alice")));
+        when(deviceFlowService.getUserToken("user-d")).thenReturn(Optional.of("gho_active_device_tok"));
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(any(String.class))).thenReturn(requestSpec);
+        when(requestSpec.user(any(Consumer.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.entity(PrDraft.class))
+                .thenReturn(new PrDraft("feat: legacy workspace PR", "## Summary\nDone."));
+
+        PrManagementService service = new PrManagementService(
+                workspaceService, chatClient, deviceOnlyProps, authService, tokenService, deviceFlowService,
+                (dir, cmd) -> {
+                    if (cmd.contains("get-url")) {
+                        return new GitCommandResult(0, "https://github.com/acme/legacy-repo.git");
+                    }
+                    if (cmd.contains("--porcelain")) {
+                        return new GitCommandResult(0, "M App.java");
+                    }
+                    if (cmd.contains("rev-parse") && cmd.contains("HEAD")) {
+                        return new GitCommandResult(0, "cafebabe");
+                    }
+                    return new GitCommandResult(0, "ok");
+                },
+                (owner, repo, title, body, head, base, token) -> {
+                    assertThat(token).isEqualTo("gho_active_device_tok");
+                    return new GitHubPrResponse(9, "https://github.com/acme/legacy-repo/pull/9");
+                });
+        when(workspaceService.resolveWorkspace("legacy-ws")).thenReturn(tempRepoDir);
+
+        PrResult result = service.createPullRequest("legacy-ws", readyPm(), readyArch(), readyDev(), passedTester());
+        assertThat(result.created()).isTrue();
+        assertThat(result.prNumber()).isEqualTo(9);
+    }
+
     private static PmResponse readyPm() {
         return new PmResponse(
                 PmStatus.READY, "Multiply Endpoint", "Adds multiply operation.",
