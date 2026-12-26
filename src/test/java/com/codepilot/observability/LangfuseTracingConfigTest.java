@@ -31,6 +31,12 @@ class LangfuseTracingConfigTest {
                 .encodeToString("pk-lf-test:sk-lf-secret".getBytes(StandardCharsets.UTF_8));
         assertThat(props.basicAuthHeader()).isEqualTo(expected);
 
+        LangfuseProperties bearerProps = new LangfuseProperties(
+                true, "https://us.cloud.langfuse.com", "cmy49vv4c01fvad0e55vyrjh8", "sk-lf-secret", "4");
+        assertThat(bearerProps.usesBearerProjectId()).isTrue();
+        assertThat(bearerProps.authHeaderValue()).isEqualTo("Bearer sk-lf-secret");
+        assertThat(bearerProps.otlpTracesEndpoint()).isEqualTo("https://us.cloud.langfuse.com/api/public/otel/v1/traces");
+
         LangfuseProperties unconfigured = new LangfuseProperties(true, "", "", "", "4");
         assertThat(unconfigured.isConfigured()).isFalse();
         assertThat(unconfigured.baseUrl()).isEqualTo("https://cloud.langfuse.com");

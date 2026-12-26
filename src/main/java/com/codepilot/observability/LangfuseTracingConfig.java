@@ -29,12 +29,15 @@ public class LangfuseTracingConfig {
         String endpoint = properties.otlpTracesEndpoint();
         LOG.info("Langfuse OpenTelemetry exporter enabled -> {} (ingestion v{})",
                 endpoint, properties.ingestionVersion());
-        return OtlpHttpSpanExporter.builder()
+        var builder = OtlpHttpSpanExporter.builder()
                 .setEndpoint(endpoint)
-                .addHeader("Authorization", properties.basicAuthHeader())
+                .addHeader("Authorization", properties.authHeaderValue())
                 .addHeader("x-langfuse-ingestion-version", properties.ingestionVersion())
-                .setTimeout(Duration.ofSeconds(10))
-                .build();
+                .setTimeout(Duration.ofSeconds(10));
+        if (properties.usesBearerProjectId()) {
+            builder.addHeader("langfuse-project-id", properties.publicKey());
+        }
+        return builder.build();
     }
 
     static final class LangfuseConfiguredCondition implements Condition {

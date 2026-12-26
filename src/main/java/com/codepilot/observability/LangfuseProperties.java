@@ -36,6 +36,17 @@ public record LangfuseProperties(
         return baseUrl + "/api/public/otel/v1/traces";
     }
 
+    public boolean usesBearerProjectId() {
+        return !publicKey.isEmpty() && !publicKey.startsWith("pk-lf-");
+    }
+
+    public String authHeaderValue() {
+        if (usesBearerProjectId()) {
+            return "Bearer " + secretKey;
+        }
+        return basicAuthHeader();
+    }
+
     public String basicAuthHeader() {
         String credentials = publicKey + ":" + secretKey;
         return "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
