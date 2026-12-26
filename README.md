@@ -123,7 +123,7 @@ All tools validate paths strictly against the target `workspaceId` directory (bl
 
 ## Tech Stack
 
-- **Backend:** Java 21, Spring Boot 4.2.0, Spring AI 2.1.0 (OpenAI Responses API), LangGraph4j 1.9.15, Maven Wrapper (`mvnw` / `mvnw.cmd`)
+- **Backend:** Java 21, Spring Boot 4.2.0, Spring AI 2.1.0 (OpenAI Responses API), LangGraph4j 1.9.15, Spring Boot OpenTelemetry + Langfuse OTLP, Maven Wrapper (`mvnw` / `mvnw.cmd`)
 - **Frontend:** React 19, Vite 6, `lucide-react`, `highlight.js`
 - **Git & VCS:** Local `git` CLI + GitHub App REST API
 
@@ -140,6 +140,7 @@ CodePilot/
 │   ├── github/          # GitHub App properties, RS256 JWT, token cache, JSON store, auth service
 │   ├── graph/           # LangGraph4j pipeline state, SSE event bus, orchestration service
 │   ├── model/           # Request/response records & enums
+│   ├── observability/   # Langfuse OpenTelemetry OTLP exporter & agent observation helpers
 │   ├── service/         # Gate, Explainer, PM, Architect, Developer, Tester, Workspace, PR, Retry
 │   ├── tools/           # Workspace-scoped Spring AI @Tool implementations
 │   └── validator/       # Structured response validators
@@ -215,6 +216,10 @@ Other optional settings:
 | `OPENAI_API_KEY` | `spring.ai.openai.api-key` | *(required)* |
 | `CODEPILOT_GATE_ENABLED` | `codepilot.gate.enabled` | `true` |
 | `CODEPILOT_GATE_MODEL` | `codepilot.gate.model` | *(uses default model; e.g. set `gpt-4o-mini` / `gpt-4.1-mini`)* |
+| `LANGFUSE_ENABLED` | `codepilot.langfuse.enabled` | `true` *(exports only when keys are set)* |
+| `LANGFUSE_BASE_URL` | `codepilot.langfuse.base-url` | `https://cloud.langfuse.com` *(use `https://us.cloud.langfuse.com` for US or `http://localhost:3000` for self-hosted)* |
+| `LANGFUSE_PUBLIC_KEY` | `codepilot.langfuse.public-key` | *(optional — `pk-lf-...`)* |
+| `LANGFUSE_SECRET_KEY` | `codepilot.langfuse.secret-key` | *(optional — `sk-lf-...`)* |
 | `CODEPILOT_WORKSPACE_DIR` | `codepilot.workspace.root-dir` | `workspace` |
 | `CODEPILOT_PR_ENABLED` | `codepilot.github.enabled` | `true` |
 | `CODEPILOT_PR_BASE_BRANCH` | `codepilot.github.base-branch` | auto-detected (`main`) |

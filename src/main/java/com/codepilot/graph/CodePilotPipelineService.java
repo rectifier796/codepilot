@@ -21,6 +21,7 @@ import com.codepilot.model.RequirementGateResult;
 import com.codepilot.model.TesterResponse;
 import com.codepilot.model.TesterResponse.FailureReport;
 import com.codepilot.model.TesterStatus;
+import com.codepilot.observability.AgentObservationHelper;
 import com.codepilot.service.DeveloperAgentService;
 import com.codepilot.service.ExplainerAgentService;
 import com.codepilot.service.PmAgentService;
@@ -29,6 +30,7 @@ import com.codepilot.service.RequirementGateService;
 import com.codepilot.service.TechArchitectService;
 import com.codepilot.service.TesterAgentService;
 import com.codepilot.service.WorkspaceService;
+import io.micrometer.observation.ObservationRegistry;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -83,6 +85,7 @@ public class CodePilotPipelineService {
     private final TesterAgentService testerAgentService;
     private final PrManagementService prManagementService;
     private final ObjectMapper objectMapper;
+    private final ObservationRegistry observationRegistry;
     private final CompiledGraph<CodePilotState> compiledGraph;
     private final Map<String, Consumer<PipelineEvent>> activeListeners = new ConcurrentHashMap<>();
     private final Map<String, PendingSession> pendingSessions = new ConcurrentHashMap<>();
@@ -97,7 +100,8 @@ public class CodePilotPipelineService {
             DeveloperAgentService developerAgentService,
             TesterAgentService testerAgentService,
             PrManagementService prManagementService,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ObservationRegistry observationRegistry) {
         this.workspaceService = workspaceService;
         this.requirementGateService = requirementGateService;
         this.explainerAgentService = explainerAgentService;
@@ -107,7 +111,23 @@ public class CodePilotPipelineService {
         this.testerAgentService = testerAgentService;
         this.prManagementService = prManagementService;
         this.objectMapper = objectMapper;
+        this.observationRegistry = observationRegistry != null ? observationRegistry : ObservationRegistry.NOOP;
         this.compiledGraph = buildGraph();
+    }
+
+    public CodePilotPipelineService(
+            WorkspaceService workspaceService,
+            RequirementGateService requirementGateService,
+            ExplainerAgentService explainerAgentService,
+            PmAgentService pmAgentService,
+            TechArchitectService techArchitectService,
+            DeveloperAgentService developerAgentService,
+            TesterAgentService testerAgentService,
+            PrManagementService prManagementService,
+            ObjectMapper objectMapper) {
+        this(workspaceService, requirementGateService, explainerAgentService, pmAgentService,
+                techArchitectService, developerAgentService, testerAgentService, prManagementService,
+                objectMapper, ObservationRegistry.NOOP);
     }
 
     public CodePilotPipelineService(
@@ -238,8 +258,15 @@ public class CodePilotPipelineService {
 
         CodePilotState finalState;
         try {
-            finalState = compiledGraph.invoke(GraphInput.args(initialState), RunnableConfig.builder().build())
-                    .orElseThrow(() -> new IllegalStateException("LangGraph4j pipeline returned no final state."));
+            String workspaceId = String.valueOf(initialState.getOrDefault(CodePilotState.WORKSPACE_ID, ""));
+            String requirement = String.valueOf(initialState.getOrDefault(CodePilotState.REQUIREMENT, ""));
+            finalState = AgentObservationHelper.observePipeline(
+                    observationRegistry,
+                    runId,
+                    workspaceId,
+                    requirement,
+                    () -> compiledGraph.invoke(GraphInput.args(initialState), RunnableConfig.builder().build())
+                            .orElseThrow(() -> new IllegalStateException("LangGraph4j pipeline returned no final state.")));
         } catch (RuntimeException ex) {
             throw unwrapIfKnown(ex);
         } finally {
@@ -297,14 +324,14 @@ public class CodePilotPipelineService {
         try {
             StateGraph<CodePilotState> graph = new StateGraph<>(CodePilotState.SCHEMA, CodePilotState::new);
 
-            graph.addNode(NODE_VALIDATE_WORKSPACE, node_async(this::validateWorkspaceNode));
-            graph.addNode(NODE_VALIDATE_REQUIREMENT, node_async(this::validateRequirementNode));
-            graph.addNode(NODE_EXPLAINER_AGENT, node_async(this::explainerAgentNode));
-            graph.addNode(NODE_PM_AGENT, node_async(this::pmAgentNode));
-            graph.addNode(NODE_ARCHITECT_AGENT, node_async(this::architectAgentNode));
-            graph.addNode(NODE_DEVELOPER_AGENT, node_async(this::developerAgentNode));
-            graph.addNode(NODE_TESTER_AGENT, node_async(this::testerAgentNode));
-            graph.addNode(NODE_CREATE_PR, node_async(this::createPrNode));
+            graph.addNode(NODE_VALIDATE_WORKSPACE, observedNode(NODE_VALIDATE_WORKSPACE, "span", this::validateWorkspaceNode));
+            graph.addNode(NODE_VALIDATE_REQUIREMENT, observedNode(NODE_VALIDATE_REQUIREMENT, "guardrail", this::validateRequirementNode));
+            graph.addNode(NODE_EXPLAINER_AGENT, observedNode(NODE_EXPLAINER_AGENT, "agent", this::explainerAgentNode));
+            graph.addNode(NODE_PM_AGENT, observedNode(NODE_PM_AGENT, "agent", this::pmAgentNode));
+            graph.addNode(NODE_ARCHITECT_AGENT, observedNode(NODE_ARCHITECT_AGENT, "agent", this::architectAgentNode));
+            graph.addNode(NODE_DEVELOPER_AGENT, observedNode(NODE_DEVELOPER_AGENT, "agent", this::developerAgentNode));
+            graph.addNode(NODE_TESTER_AGENT, observedNode(NODE_TESTER_AGENT, "agent", this::testerAgentNode));
+            graph.addNode(NODE_CREATE_PR, observedNode(NODE_CREATE_PR, "span", this::createPrNode));
 
             graph.addConditionalEdges(
                     START,
@@ -363,6 +390,18 @@ public class CodePilotPipelineService {
         } catch (GraphStateException ex) {
             throw new IllegalStateException("Failed to build LangGraph4j CodePilot pipeline.", ex);
         }
+    }
+
+    private org.bsc.langgraph4j.action.AsyncNodeAction<CodePilotState> observedNode(
+            String nodeName,
+            String observationType,
+            java.util.function.Function<CodePilotState, Map<String, Object>> action) {
+        return node_async(state -> AgentObservationHelper.observeNode(
+                observationRegistry,
+                nodeName,
+                state.workspaceId(),
+                observationType,
+                () -> action.apply(state)));
     }
 
     private String routeFromStart(CodePilotState state) {
