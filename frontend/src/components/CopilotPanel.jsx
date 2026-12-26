@@ -18,9 +18,16 @@ import {
 import { resumePipelineStream, streamPipeline } from '../api.js';
 import MarkdownView from './MarkdownView.jsx';
 
-const PIPELINE_STEPS = [
+const INITIAL_STEPS = [
   { id: 'validate_workspace', label: 'Validate Workspace' },
   { id: 'validate_requirement', label: 'Validate Requirement' },
+];
+
+const EXPLAINER_STEPS = [
+  { id: 'explainer_agent', label: 'Explainer Agent' },
+];
+
+const SDLC_STEPS = [
   { id: 'pm_agent', label: 'PM Agent' },
   { id: 'architect_agent', label: 'Tech Architect' },
   { id: 'developer_agent', label: 'Developer Agent' },
@@ -28,8 +35,8 @@ const PIPELINE_STEPS = [
   { id: 'create_pr', label: 'Create Pull Request' },
 ];
 
-function createInitialSteps() {
-  return PIPELINE_STEPS.map((step) => ({
+function makeSteps(defs) {
+  return defs.map((step) => ({
     ...step,
     status: 'pending', // pending | running | done | warn | retry | error | skipped
     message: '',
@@ -38,6 +45,12 @@ function createInitialSteps() {
     clarificationQuestions: [],
     tools: [],
   }));
+}
+
+function appendUniqueSteps(existing, defs) {
+  const seen = new Set(existing.map((s) => s.id));
+  const additions = defs.filter((d) => !seen.has(d.id));
+  return additions.length > 0 ? [...existing, ...makeSteps(additions)] : existing;
 }
 
 function statusClass(status) {
@@ -381,22 +394,18 @@ export default function CopilotPanel({ workspaceId, onPipelineComplete, onFileCh
 
     if (type === 'node_started') {
       updateRunMessage(runMsgId, (m) => {
-        const hasStep = m.steps.some((s) => s.id === node);
-        const nextSteps = hasStep
-          ? m.steps
-          : [
-              ...m.steps.slice(0, 2),
-              {
-                id: node,
-                label: node === 'explainer_agent' ? 'Explainer Agent' : node.replace(/_/g, ' '),
-                status: 'pending',
-                message: '',
-                durationMs: null,
-                summary: '',
-                clarificationQuestions: [],
-                tools: [],
-              },
-            ];
+        let nextSteps = m.steps;
+        if (!nextSteps.some((s) => s.id === node)) {
+          if (node === 'explainer_agent') {
+            nextSteps = appendUniqueSteps(nextSteps, EXPLAINER_STEPS);
+          } else if (SDLC_STEPS.some((s) => s.id === node)) {
+            nextSteps = appendUniqueSteps(nextSteps, SDLC_STEPS);
+          } else {
+            nextSteps = appendUniqueSteps(nextSteps, [
+              { id: node, label: node.replace(/_/g, ' ') },
+            ]);
+          }
+        }
         return {
           ...m,
           liveLabel: node === 'developer_agent' && data.retry
@@ -440,9 +449,8 @@ export default function CopilotPanel({ workspaceId, onPipelineComplete, onFileCh
         : nodeStatus === 'BLOCKED' || nodeStatus === 'FAILED_VERIFICATION' || nodeStatus === 'FAILED' || nodeStatus === 'REJECTED'
           ? 'error'
           : 'done';
-      updateRunMessage(runMsgId, (m) => ({
-        ...m,
-        steps: m.steps.map((s) =>
+      updateRunMessage(runMsgId, (m) => {
+        let nextSteps = m.steps.map((s) =>
           s.id === node
             ? {
                 ...s,
@@ -453,8 +461,17 @@ export default function CopilotPanel({ workspaceId, onPipelineComplete, onFileCh
                 clarificationQuestions: data.clarificationQuestions || [],
               }
             : s
-        ),
-      }));
+        );
+        // Only reveal downstream agents once validate_requirement confirms the route.
+        if (node === 'validate_requirement') {
+          if (data.route === 'explain') {
+            nextSteps = appendUniqueSteps(nextSteps, EXPLAINER_STEPS);
+          } else if (data.route === 'allow') {
+            nextSteps = appendUniqueSteps(nextSteps, SDLC_STEPS);
+          }
+        }
+        return { ...m, steps: nextSteps };
+      });
       return;
     }
 
@@ -545,7 +562,13 @@ export default function CopilotPanel({ workspaceId, onPipelineComplete, onFileCh
         startedAt: nowTs,
         finishedAt: null,
         liveLabel: isResuming ? 'RESUMING' : 'CONNECTING',
-        steps: createInitialSteps(),
+        steps: isResuming
+          ? makeSteps(
+              activeClarification.source === 'ARCHITECT'
+                ? SDLC_STEPS.slice(1)
+                : SDLC_STEPS
+            )
+          : makeSteps(INITIAL_STEPS),
         result: null,
         errorText: '',
       },
