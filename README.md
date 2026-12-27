@@ -19,7 +19,7 @@ It pairs a **Spring Boot 4 / Java 21 / Spring AI / LangGraph4j** backend with a 
   - [1. Clone the Repository](#1-clone-the-repository)
   - [2. Add Your OpenAI Key Locally](#2-add-your-openai-key-locally)
   - [3. Start the Backend](#3-start-the-backend)
-  - [4. Start the Frontend](#4-start-the-frontend)
+  - [4. Choose How to Use CodePilot](#4-choose-how-to-use-codepilot-web-ide-or-terminal-cli)
 - [How to Use CodePilot](#how-to-use-codepilot)
 - [API Reference](#api-reference)
 - [Security Model](#security-model)
@@ -154,6 +154,8 @@ CodePilot/
 │   ├── src/components/  # FileTree, CodeEditor, CopilotPanel, MarkdownView
 │   ├── src/api.js       # REST + SSE client
 │   └── vite.config.js   # Proxies /api -> http://localhost:8080
+├── cli/                 # Zero-dependency Node terminal CLI (`codepilot`)
+├── packaging/           # Windows standalone packager (jpackage + Node SEA)
 ├── workspace/           # (gitignored) Isolated cloned/blank user workspaces
 └── data/                # (gitignored) Non-secret GitHub App state JSON
 ```
@@ -242,7 +244,9 @@ On **macOS / Linux**:
 
 The Spring Boot API starts on **`http://localhost:8080`**.
 
-### 4. Start the Frontend
+### 4. Choose How to Use CodePilot (Web IDE **or** Terminal CLI)
+
+#### Option A — Web IDE (Browser)
 
 Open a second terminal:
 
@@ -253,6 +257,53 @@ npm run dev
 ```
 
 The React IDE starts on **`http://localhost:5173`** (Vite proxies `/api` requests directly to `http://localhost:8080`).
+
+#### Option B — Terminal CLI (`codepilot` in VS Code / PowerShell / bash)
+
+Zero extra npm dependencies (requires **Node.js 18+**):
+
+```bash
+cd cli
+npm link
+```
+
+Now open **any** project folder in VS Code's integrated terminal (or any shell) and run:
+
+```bash
+cd /path/to/your-project
+codepilot config          # one-time: save your OpenAI API key to ~/.codepilot/config.properties
+codepilot login           # connect GitHub via zero-secret Device Flow
+codepilot                 # start interactive REPL (or pass a prompt in quotes)
+```
+
+One-shot & workspace switching commands:
+
+```bash
+codepilot "explain how AddController works"
+codepilot "add input validation and unit tests for POST /api/add"
+codepilot --dir /path/to/another-project     # switch workspace without cd
+codepilot --retries 2                        # set max Developer <-> Tester retries
+codepilot status                             # show backend, GitHub, and workspace status
+codepilot logout                             # disconnect GitHub session
+```
+
+> If the backend isn't running yet, `codepilot` auto-starts it and writes server logs to `~/.codepilot/server.log`.
+
+#### Option C — Standalone Windows Executable (`codepilot.exe`, No Java / No Node Needed)
+
+Build a self-contained, secret-free Windows bundle (requires JDK 21+ with `jpackage` and Node.js 24+ on the **build** machine only):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1
+```
+
+This creates **`dist\CodePilot-windows-x64.zip`** containing:
+- `codepilot.exe` (Node SEA standalone CLI)
+- `server\CodePilotServer.exe` (Spring Boot backend + trimmed Java runtime via `jpackage`; `application-local.properties` is automatically stripped and verified absent)
+- `install.bat` (adds the extracted folder to the user's Windows `PATH`)
+- `USAGE.txt`
+
+Anyone who receives the ZIP only needs **Git** and their own **OpenAI API key** — extract, double-click `install.bat`, open a new terminal, and run `codepilot config` → `codepilot login` → `codepilot`.
 
 ---
 
@@ -317,6 +368,7 @@ The React IDE starts on **`http://localhost:5173`** (Vite proxies `/api` request
 | --- | --- | --- |
 | `GET` | `/` | Lists all workspace directories under `workspace/` |
 | `POST` | `/` | Creates a blank workspace or clones a Git URL |
+| `POST` | `/register-local` | Register an existing local folder as a workspace (used by `codepilot` CLI) |
 | `GET` | `/{workspaceId}/files` | Returns directory/file structure |
 | `GET` | `/{workspaceId}/files/content?path=...` | Reads a file's content |
 | `PUT` | `/{workspaceId}/files/content` | Saves updated file content |

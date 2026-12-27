@@ -51,3 +51,6 @@ data/
 ### Frontend ###
 frontend/node_modules/
 frontend/dist/
+
+### Packaged executables & bundles ###
+dist/

@@ -1,0 +1,15 @@
+{
+  "name": "codepilot-cli",
+  "version": "0.1.0",
+  "description": "Terminal CLI for CodePilot AI multi-agent IDE (works in VS Code terminal, PowerShell, bash, and zsh).",
+  "type": "module",
+  "bin": {
+    "codepilot": "./bin/codepilot.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "check": "node --check ./bin/codepilot.js"
+  }
+}

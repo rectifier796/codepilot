@@ -45,6 +45,11 @@ public class WorkspaceController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
+    @PostMapping("/register-local")
+    public WorkspaceResponse registerLocal(@Valid @RequestBody RegisterLocalRequest request) {
+        return workspaceService.registerLocalDirectory(request.path());
+    }
+
     @GetMapping("/{workspaceId}/files")
     public RepositoryStructure listFiles(
             @PathVariable String workspaceId,
@@ -72,5 +77,9 @@ public class WorkspaceController {
     public record SaveFileRequest(
             @NotBlank(message = "File path cannot be empty.") String path,
             @NotNull(message = "File content cannot be null.") String content) {
+    }
+
+    public record RegisterLocalRequest(
+            @NotBlank(message = "Directory path cannot be empty.") String path) {
     }
 }

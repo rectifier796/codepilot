@@ -160,4 +160,18 @@ class WorkspaceControllerTest {
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.error").value("GIT_CLONE_FAILED"));
     }
+
+    @Test
+    void registerLocalReturnsWorkspaceSummary() throws Exception {
+        WorkspaceResponse response = new WorkspaceResponse("local-my-app-abcd1234", "C:/projects/my-app", null, true);
+        when(workspaceService.registerLocalDirectory("C:/projects/my-app")).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/workspaces/register-local")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"path\": \"C:/projects/my-app\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("local-my-app-abcd1234"))
+                .andExpect(jsonPath("$.path").value("C:/projects/my-app"))
+                .andExpect(jsonPath("$.cloned").value(true));
+    }
 }
