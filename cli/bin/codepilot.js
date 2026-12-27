@@ -12,7 +12,10 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_BASE_URL = process.env.CODEPILOT_URL || 'http://localhost:8080';
 const CONFIG_DIR = path.join(os.homedir(), '.codepilot');
 const SESSION_FILE = path.join(CONFIG_DIR, 'session.json');
+const USER_CONFIG_FILE = path.join(CONFIG_DIR, 'config.properties');
 const SERVER_LOG = path.join(CONFIG_DIR, 'server.log');
+const USER_WORKSPACE_DIR = path.join(CONFIG_DIR, 'workspace');
+const USER_STATE_FILE = path.join(CONFIG_DIR, 'data', 'github-app-state.json');
 
 // ANSI color helpers (disabled when NO_COLOR is set or stdout is not a TTY)
 const useColor = !process.env.NO_COLOR && process.stdout.isTTY;
@@ -75,6 +78,7 @@ ${c.bold}${c.cyan}CodePilot CLI${c.reset} — Run AI multi-agent coding directly
 ${c.bold}Usage:${c.reset}
   codepilot                          Start interactive session in the current folder
   codepilot "<requirement>"          Run a requirement or project question once
+  codepilot config                   Set your OpenAI API key (stored in ~/.codepilot/config.properties)
   codepilot login                    Connect GitHub via zero-secret Device Flow
   codepilot status                   Show backend, GitHub, and workspace status
   codepilot logout                   Disconnect GitHub session
@@ -147,6 +151,80 @@ async function isBackendUp(baseUrl) {
   }
 }
 
+function readUserConfig() {
+  const map = {};
+  if (!fs.existsSync(USER_CONFIG_FILE)) return map;
+  const lines = fs.readFileSync(USER_CONFIG_FILE, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) {
+      map[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
+    }
+  }
+  return map;
+}
+
+function writeUserConfig(map) {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  const lines = Object.entries(map).map(([k, v]) => `${k}=${v}`);
+  fs.writeFileSync(USER_CONFIG_FILE, lines.join('\n') + '\n', 'utf8');
+}
+
+function hasOpenAiKeyConfigured() {
+  if (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) return true;
+  const cfg = readUserConfig();
+  return Boolean(cfg['spring.ai.openai.api-key']);
+}
+
+async function cmdConfig(interactiveRl) {
+  const ownRl = !interactiveRl;
+  const rl = interactiveRl || readline.createInterface({ input: process.stdin, output: process.stdout });
+  const cfg = readUserConfig();
+  try {
+    console.log(`\n${c.bold}${c.cyan}CodePilot Local Configuration${c.reset} ${c.dim}(${USER_CONFIG_FILE})${c.reset}`);
+    const existingKey = cfg['spring.ai.openai.api-key'] ? 'configured' : 'not set';
+    const apiKey = (await rl.question(`OpenAI API Key [${existingKey}] (Enter to keep): `)).trim();
+    if (apiKey) cfg['spring.ai.openai.api-key'] = apiKey;
+
+    const currentModel = cfg['spring.ai.openai.responses.model'] || 'gpt-5.4';
+    const model = (await rl.question(`OpenAI Model [${currentModel}]: `)).trim();
+    cfg['spring.ai.openai.responses.model'] = model || currentModel;
+
+    writeUserConfig(cfg);
+    console.log(`${c.green}✓ Saved configuration to ${USER_CONFIG_FILE}${c.reset}\n`);
+  } finally {
+    if (ownRl) rl.close();
+  }
+}
+
+function findPackagedServer() {
+  const exeDir = path.dirname(process.execPath);
+  const candidates = [
+    path.join(exeDir, 'server', 'CodePilotServer.exe'),
+    path.join(exeDir, 'server', 'bin', 'CodePilotServer'),
+    path.resolve(__dirname, '..', '..', 'server', 'CodePilotServer.exe'),
+    path.resolve(__dirname, '..', '..', 'dist', 'CodePilot', 'server', 'CodePilotServer.exe'),
+  ];
+  for (const file of candidates) {
+    if (fs.existsSync(file)) return file;
+  }
+  return null;
+}
+
+function findPackagedJar() {
+  const exeDir = path.dirname(process.execPath);
+  const candidates = [
+    path.join(exeDir, 'CodePilot.jar'),
+    path.resolve(__dirname, '..', '..', 'CodePilot.jar'),
+  ];
+  for (const file of candidates) {
+    if (fs.existsSync(file)) return file;
+  }
+  return null;
+}
+
 function findProjectRoot() {
   const envHome = process.env.CODEPILOT_HOME;
   const candidates = [
@@ -161,34 +239,71 @@ function findProjectRoot() {
   return null;
 }
 
+function buildServerRuntimeArgs() {
+  const toSlash = (p) => p.replace(/\\/g, '/');
+  return [
+    `--spring.config.additional-location=optional:file:${toSlash(USER_CONFIG_FILE)}`,
+    `--codepilot.workspace.root-dir=${toSlash(USER_WORKSPACE_DIR)}`,
+    `--codepilot.github.state-file-path=${toSlash(USER_STATE_FILE)}`,
+  ];
+}
+
 async function ensureBackendRunning(opts) {
   if (await isBackendUp(opts.url)) {
     return true;
   }
-  if (!opts.autoStart || !opts.url.includes('localhost') && !opts.url.includes('127.0.0.1')) {
+  if (!opts.autoStart || (!opts.url.includes('localhost') && !opts.url.includes('127.0.0.1'))) {
     console.error(`${c.red}CodePilot backend is not running at ${opts.url}.${c.reset}`);
     console.error(`Start it with: ${c.dim}.\\mvnw.cmd spring-boot:run${c.reset} (Windows) or ${c.dim}./mvnw spring-boot:run${c.reset} (macOS/Linux)`);
     return false;
   }
 
+  const packagedServer = findPackagedServer();
+  const packagedJar = findPackagedJar();
   const root = findProjectRoot();
-  if (!root) {
+
+  if ((packagedServer || packagedJar) && !hasOpenAiKeyConfigured()) {
+    console.log(`${c.yellow}First-time setup: enter your OpenAI API key (stored only on your machine).${c.reset}`);
+    await cmdConfig(null);
+  }
+
+  fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  const logFd = fs.openSync(SERVER_LOG, 'a');
+  const runtimeArgs = buildServerRuntimeArgs();
+  let child;
+
+  if (packagedServer) {
+    console.log(`${c.dim}Starting bundled CodePilot server... (logs: ${SERVER_LOG})${c.reset}`);
+    child = spawn(packagedServer, runtimeArgs, {
+      cwd: CONFIG_DIR,
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', logFd, logFd],
+    });
+  } else if (packagedJar) {
+    console.log(`${c.dim}Starting CodePilot.jar... (logs: ${SERVER_LOG})${c.reset}`);
+    child = spawn('java', ['-jar', packagedJar, ...runtimeArgs], {
+      cwd: CONFIG_DIR,
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', logFd, logFd],
+    });
+  } else if (root) {
+    const isWin = process.platform === 'win32';
+    const cmd = isWin ? path.join(root, 'mvnw.cmd') : path.join(root, 'mvnw');
+    console.log(`${c.dim}Starting CodePilot backend from ${root}... (logs: ${SERVER_LOG})${c.reset}`);
+    child = spawn(cmd, ['spring-boot:run'], {
+      cwd: root,
+      detached: true,
+      shell: isWin,
+      stdio: ['ignore', logFd, logFd],
+    });
+  } else {
     console.error(`${c.red}CodePilot backend is not running at ${opts.url}.${c.reset}`);
     console.error(`Set ${c.cyan}CODEPILOT_HOME${c.reset} to your CodePilot repo folder or start the backend manually.`);
     return false;
   }
 
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  const logFd = fs.openSync(SERVER_LOG, 'a');
-  const isWin = process.platform === 'win32';
-  const cmd = isWin ? path.join(root, 'mvnw.cmd') : path.join(root, 'mvnw');
-  console.log(`${c.dim}Starting CodePilot backend from ${root}... (logs: ${SERVER_LOG})${c.reset}`);
-  const child = spawn(cmd, ['spring-boot:run'], {
-    cwd: root,
-    detached: true,
-    shell: isWin,
-    stdio: ['ignore', logFd, logFd],
-  });
   child.unref();
 
   const deadline = Date.now() + 90_000;
@@ -454,11 +569,16 @@ async function main() {
     return;
   }
 
+  const cmd = opts.positionals[0];
+  if (cmd === 'config') {
+    await cmdConfig(null);
+    return;
+  }
+
   const ready = await ensureBackendRunning(opts);
   if (!ready) process.exit(1);
 
   const sessionId = getOrCreateSessionId();
-  const cmd = opts.positionals[0];
 
   if (cmd === 'login') {
     await cmdLogin(opts, sessionId);

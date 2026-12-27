@@ -1,0 +1,30 @@
+CodePilot Standalone Windows Edition
+====================================
+NO Java and NO Node.js required! You only need:
+  - Git installed on PATH
+  - Your own OpenAI API key
+
+Quick Setup (1 minute)
+----------------------
+1. Extract this folder somewhere permanent (e.g. C:\Tools\CodePilot).
+2. Double-click install.bat (adds this folder to your Windows PATH).
+3. Open a NEW terminal (or VS Code integrated terminal):
+
+     codepilot config        (saves your OpenAI key to ~/.codepilot/config.properties)
+     codepilot login         (connects GitHub via zero-secret Device Flow)
+
+4. Open any project folder and run:
+
+     cd C:\path\to\your-project
+     codepilot
+
+   Or run a single command:
+
+     codepilot "explain how this project is structured"
+     codepilot "add input validation and unit tests for POST /api/add"
+
+Notes
+-----
+- All your personal config, logs, and workspaces live under %USERPROFILE%\.codepilot\
+- Server logs: %USERPROFILE%\.codepilot\server.log
+- No GitHub tokens or secrets are stored on disk.
