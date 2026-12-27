@@ -192,4 +192,37 @@ class WorkspaceServiceTest {
 
         assertThat(tempDir.resolve("valid-name")).doesNotExist();
     }
+
+    @Test
+    void registersAndResolvesLocalDirectoryDeterministically() throws Exception {
+        Path externalDir = Files.createTempDirectory("codepilot-ext-project");
+        try {
+            Files.createDirectories(externalDir.resolve(".git"));
+            WorkspaceService service = new WorkspaceService(tempDir);
+
+            WorkspaceResponse first = service.registerLocalDirectory(externalDir.toString());
+            WorkspaceResponse second = service.registerLocalDirectory(externalDir.toString());
+
+            assertThat(first.name()).startsWith("local-").isEqualTo(second.name());
+            assertThat(first.cloned()).isTrue();
+            assertThat(service.resolveWorkspace(first.name())).isEqualTo(externalDir.toRealPath());
+        } finally {
+            Files.deleteIfExists(externalDir.resolve(".git"));
+            Files.deleteIfExists(externalDir);
+        }
+    }
+
+    @Test
+    void rejectsMissingOrRootLocalDirectory() {
+        WorkspaceService service = new WorkspaceService(tempDir);
+        Path missing = tempDir.resolve("does-not-exist");
+
+        assertThatThrownBy(() -> service.registerLocalDirectory(missing.toString()))
+                .isInstanceOf(com.codepilot.exception.WorkspaceNotFoundException.class);
+
+        Path root = tempDir.toAbsolutePath().getRoot();
+        assertThatThrownBy(() -> service.registerLocalDirectory(root.toString()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("filesystem root");
+    }
 }

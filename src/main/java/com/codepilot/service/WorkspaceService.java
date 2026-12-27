@@ -12,12 +12,16 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -44,6 +48,7 @@ public class WorkspaceService {
 
     private final Path rootDir;
     private final GitCloneExecutor gitCloneExecutor;
+    private final ConcurrentHashMap<String, Path> localWorkspaces = new ConcurrentHashMap<>();
 
     @Autowired
     public WorkspaceService(@Value("${codepilot.workspace.root-dir:workspace}") String rootDir) {
@@ -144,13 +149,59 @@ public class WorkspaceService {
     }
 
     /**
+     * Registers an existing local directory (for CLI / terminal usage such as running {@code codepilot}
+     * inside a VS Code project folder) under a deterministic safe workspace ID while preserving
+     * strict path-traversal confinement inside that directory for all agent tools.
+     */
+    public WorkspaceResponse registerLocalDirectory(String directoryPath) {
+        if (directoryPath == null || directoryPath.isBlank()) {
+            throw new IllegalArgumentException("Directory path cannot be empty.");
+        }
+        Path candidate = Path.of(directoryPath.trim()).toAbsolutePath().normalize();
+        if (!Files.isDirectory(candidate)) {
+            throw new WorkspaceNotFoundException("Directory not found: " + candidate);
+        }
+        Path realDir;
+        try {
+            realDir = candidate.toRealPath();
+        } catch (IOException ex) {
+            throw new WorkspaceNotFoundException("Directory is not accessible: " + candidate);
+        }
+        if (realDir.getParent() == null) {
+            throw new IllegalArgumentException("Refusing to register filesystem root as a workspace.");
+        }
+
+        String id = buildLocalWorkspaceId(realDir);
+        localWorkspaces.put(id, realDir);
+        boolean isGitRepo = Files.exists(realDir.resolve(".git"));
+        return new WorkspaceResponse(id, realDir.toString(), null, isGitRepo);
+    }
+
+    /**
      * Validates and resolves an existing workspace directory by its ID/name.
      *
-     * @param workspaceId workspace directory name under the configured root path
+     * @param workspaceId workspace directory name under the configured root path, or a registered local ID
      * @return absolute normalized path to the existing workspace directory
      */
     public Path resolveWorkspace(String workspaceId) {
         String validName = validateName(workspaceId);
+        Path registeredLocal = localWorkspaces.get(validName);
+        if (registeredLocal != null) {
+            if (!Files.isDirectory(registeredLocal)) {
+                localWorkspaces.remove(validName);
+                throw new WorkspaceNotFoundException("Workspace directory no longer exists: " + validName);
+            }
+            try {
+                Path realTarget = registeredLocal.toRealPath();
+                if (!realTarget.equals(registeredLocal)) {
+                    throw new WorkspaceNotFoundException("Workspace directory changed unexpectedly: " + validName);
+                }
+                return realTarget;
+            } catch (IOException ex) {
+                throw new WorkspaceNotFoundException("Workspace not found: " + validName);
+            }
+        }
+
         Path targetDir = rootDir.resolve(validName).normalize();
         if (!targetDir.startsWith(rootDir) || targetDir.equals(rootDir)) {
             throw new IllegalArgumentException("Unsafe workspace ID: " + workspaceId);
@@ -169,6 +220,28 @@ public class WorkspaceService {
         } catch (IOException ex) {
             throw new WorkspaceNotFoundException("Workspace not found: " + validName);
         }
+    }
+
+    private static String buildLocalWorkspaceId(Path realDir) {
+        String folder = realDir.getFileName() != null ? realDir.getFileName().toString() : "project";
+        String sanitized = folder.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9._-]+", "-")
+                .replaceAll("^-+|-+$", "");
+        if (sanitized.isEmpty()) {
+            sanitized = "project";
+        }
+        if (sanitized.length() > 60) {
+            sanitized = sanitized.substring(0, 60).replaceAll("-+$", "");
+        }
+        String hash;
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(realDir.toString().getBytes(StandardCharsets.UTF_8));
+            hash = HexFormat.of().formatHex(digest).substring(0, 8);
+        } catch (NoSuchAlgorithmException ex) {
+            hash = Integer.toHexString(realDir.toString().hashCode());
+        }
+        return "local-" + sanitized + "-" + hash;
     }
 
     private String validateName(String name) {
